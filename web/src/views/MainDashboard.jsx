@@ -133,20 +133,48 @@ export default function MainDashboard() {
     return () => clearInterval(intervalId);
   }, [operatorId]);
 
-  // Consultar estado global de importación desde app_config
+  // Consultar estado global de importación y Secuencial desde app_config
   const fetchImportStatus = async () => {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('app_config')
-        .select('importacion_activa')
+        .select('importacion_activa, mode1_enabled')
         .eq('id', 1)
         .maybeSingle();
 
-      if (!error && data && data.importacion_activa !== undefined && data.importacion_activa !== null) {
-        setImportacionActiva(Boolean(data.importacion_activa));
+      if (error) {
+        const fallback = await supabase
+          .from('app_config')
+          .select('importacion_activa')
+          .eq('id', 1)
+          .maybeSingle();
+        data = fallback.data;
+        error = fallback.error;
+      }
+
+      if (!error && data) {
+        if (data.importacion_activa !== undefined && data.importacion_activa !== null) {
+          setImportacionActiva(Boolean(data.importacion_activa));
+        }
+        if (data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
+          const enabled = Boolean(data.mode1_enabled);
+          setMode1Enabled(enabled);
+          try {
+            localStorage.setItem('mode1_enabled', String(enabled));
+          } catch {}
+          if (!enabled) {
+            setMode((prev) => {
+              if (prev === 'sequential') {
+                releaseOperatorReservations(operatorId);
+                return 'search';
+              }
+              return prev;
+            });
+          }
+        }
       }
     } catch (err) {
-      console.warn('Aviso al consultar importacion_activa en app_config:', err);
+      console.warn('Aviso al consultar app_config:', err);
     }
   };
 
@@ -258,6 +286,22 @@ export default function MainDashboard() {
         (payload) => {
           if (payload.new && payload.new.importacion_activa !== undefined) {
             setImportacionActiva(Boolean(payload.new.importacion_activa));
+          }
+          if (payload.new && payload.new.mode1_enabled !== undefined) {
+            const enabled = Boolean(payload.new.mode1_enabled);
+            setMode1Enabled(enabled);
+            try {
+              localStorage.setItem('mode1_enabled', String(enabled));
+            } catch {}
+            if (!enabled) {
+              setMode((prev) => {
+                if (prev === 'sequential') {
+                  releaseOperatorReservations(operatorId);
+                  return 'search';
+                }
+                return prev;
+              });
+            }
           }
         }
       )

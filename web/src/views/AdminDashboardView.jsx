@@ -65,6 +65,26 @@ export default function AdminDashboardView() {
     }
   });
 
+  useEffect(() => {
+    const fetchMode1Config = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("app_config")
+          .select("mode1_enabled")
+          .eq("id", 1)
+          .maybeSingle();
+        if (!error && data && data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
+          const enabled = Boolean(data.mode1_enabled);
+          setMode1Enabled(enabled);
+          try {
+            localStorage.setItem("mode1_enabled", String(enabled));
+          } catch {}
+        }
+      } catch {}
+    };
+    fetchMode1Config();
+  }, []);
+
   const handleToggleMode1 = async () => {
     const nextVal = !mode1Enabled;
     setMode1Enabled(nextVal);
@@ -72,6 +92,15 @@ export default function AdminDashboardView() {
       localStorage.setItem("mode1_enabled", String(nextVal));
       window.dispatchEvent(new CustomEvent("mode1-toggle", { detail: nextVal }));
     } catch {}
+    try {
+      await supabase.from("app_config").upsert({
+        id: 1,
+        mode1_enabled: nextVal,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn("Aviso al guardar mode1_enabled en app_config:", err);
+    }
   };
 
   const [errorMsg, setErrorMsg] = useState("");
