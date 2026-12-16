@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ObservationSelector from "../components/ObservationSelector";
 import { useAuth } from "../context/AuthContext";
 import { sheetSyncService } from "../services/sheetSyncService";
-import { supabase } from "../services/supabase";
+import { supabase, releaseOperatorReservations } from "../services/supabase";
 
 const isRollVerified = (item) => item?.is_verified === true;
 
@@ -257,27 +257,45 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   // Intentar apartar atómicamente un candidato específico respetando is_verified (false|null) y reserved_by (null|"")
   const tryClaimCandidate = async (candidate) => {
     const operatorIdentifier = getOperatorIdentifier();
+    await releaseOperatorReservations(operatorIdentifier);
     const nowIso = new Date().toISOString();
 
-    let query = supabase
-      .from("registros_importacion")
-      .update({
-        reserved_by: operatorIdentifier,
-        reserved_at: nowIso,
-      })
-      .eq("id", candidate.id);
+    const buildClaimQuery = () => {
+      let q = supabase
+        .from("registros_importacion")
+        .update({
+          reserved_by: operatorIdentifier,
+          reserved_at: nowIso,
+        })
+        .eq("id", candidate.id);
 
-    query =
-      candidate.is_verified === null || candidate.is_verified === undefined
-        ? query.is("is_verified", null)
-        : query.eq("is_verified", false);
+      q =
+        candidate.is_verified === null || candidate.is_verified === undefined
+          ? q.is("is_verified", null)
+          : q.eq("is_verified", false);
 
-    query =
-      candidate.reserved_by === ""
-        ? query.eq("reserved_by", "")
-        : query.is("reserved_by", null);
+      q =
+        candidate.reserved_by === ""
+          ? q.eq("reserved_by", "")
+          : q.is("reserved_by", null);
 
-    const { data: updateData, error: updateError } = await query.select();
+      return q.select();
+    };
+
+    let { data: updateData, error: updateError } = await buildClaimQuery();
+
+    if (
+      updateError &&
+      (updateError.code === "23505" ||
+        String(updateError.message || "").includes(
+          "idx_one_active_reservation_per_operator",
+        ))
+    ) {
+      await releaseOperatorReservations(operatorIdentifier);
+      const retryRes = await buildClaimQuery();
+      updateData = retryRes.data;
+      updateError = retryRes.error;
+    }
 
     if (updateError) {
       throw new Error(
@@ -296,13 +314,10 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   const handleSelectColada = async (coladaVal) => {
     setError("");
     setSuccessMsg("");
+    await releaseOperatorReservations(getOperatorIdentifier());
+    activeReservationIdRef.current = null;
 
     if (!coladaVal) {
-      if (activeReservationIdRef.current) {
-        const idToFree = activeReservationIdRef.current;
-        activeReservationIdRef.current = null;
-        await releaseReservation(idToFree);
-      }
       setSelectedColada("");
       setSelectedRoll(null);
       setObservacion(null);
@@ -643,7 +658,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       {/* Selector exclusivo de Coladas Existentes */}
       <div
         onKeyDown={(e) => {
@@ -651,35 +666,8 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             handleSelectColada("");
           }
         }}
-        className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3.5"
+        className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 sm:p-3 shadow-xl space-y-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-          <div className="flex items-center space-x-2">
-            <Flame className="w-5 h-5 text-sky-400" />
-            <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
-              Selección Secuencial por Colada
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => fetchDiameterCatalog(false)}
-              disabled={loadingColadas}
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
-              title="Actualizar coladas del calibre"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingColadas ? "animate-spin text-sky-400" : ""}`}
-              />
-            </button>
-            <span className="text-[10px] text-slate-400 font-bold bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/60">
-              Calibre:{" "}
-              <strong className="text-sky-400">
-                {selectedDiam || "---"} MM
-              </strong>
-            </span>
-          </div>
-        </div>
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-3">
           <div className="flex-1 space-y-1.5">
@@ -743,47 +731,6 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             <span>Siguiente disponible</span>
           </button>
         </div>
-
-        {/* Lista rápida de coladas existentes */}
-        {coladaCatalog.length > 0 && (
-          <div className="space-y-1.5">
-            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider block">
-              Acceso rápido por colada:
-            </span>
-            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1.5 rounded-xl bg-slate-950/50 border border-slate-800/80">
-              {coladaCatalog.map((c) => {
-                const isActive = selectedColada === c.colada;
-                const allDone = c.availableCount === 0 && c.verifiedCount > 0;
-                return (
-                  <button
-                    key={c.colada}
-                    type="button"
-                    onClick={() => handleSelectColada(isActive ? "" : c.colada)}
-                    disabled={searching || confirming}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center gap-1.5 border cursor-pointer ${
-                      isActive
-                        ? "bg-sky-500/20 border-sky-400 text-sky-200 shadow-sm"
-                        : allDone
-                          ? "bg-slate-900/70 border-slate-800 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                          : "bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-sky-500/50"
-                    }`}
-                  >
-                    <span className="font-mono">{c.colada}</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-black ${
-                        c.availableCount > 0
-                          ? "bg-emerald-950 text-emerald-300 border border-emerald-500/40"
-                          : "bg-slate-800 text-slate-400"
-                      }`}
-                    >
-                      {c.availableCount}/{c.totalCount}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Alerta de Error / Sin pendientes */}
@@ -849,18 +796,18 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             </div>
           </div>
 
-          <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5 bg-slate-900/30">
-            <div className="space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
+          <div className="p-2.5 sm:p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900/30">
+            <div className="space-y-0.5 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
               <span className="text-[10px] font-bold text-slate-400 tracking-wider block uppercase">
                 COIL
               </span>
-              <span className="text-base sm:text-lg font-black text-white">
+              <span className="text-base font-black text-white">
                 {selectedRoll.coil || "S/N"}
               </span>
             </div>
 
             {/* Campo Colada con opción de modificar y persistir en Supabase */}
-            <div className="space-y-1.5 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
+            <div className="space-y-1 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold text-slate-400 tracking-wider block uppercase">
                   COLADA

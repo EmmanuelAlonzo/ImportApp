@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { supabase } from '../services/supabase';
+import { supabase, releaseOperatorReservations } from '../services/supabase';
 import { useAuth } from '../context/AuthContext';
 import { sheetSyncService } from '../services/sheetSyncService';
 import ObservationSelector from '../components/ObservationSelector';
@@ -81,10 +81,27 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
     setError('');
 
     try {
-      const { data, error } = await supabase.rpc('claim_next_coil_atomic', {
+      const opKey = operatorId || user.id.toString();
+      await releaseOperatorReservations(opKey);
+
+      let { data, error } = await supabase.rpc('claim_next_coil_atomic', {
         p_operator_id: user.id.toString(),
         p_sheet_name: selectedDiam
       });
+
+      if (
+        error &&
+        (error.code === '23505' ||
+          String(error.message || '').includes('idx_one_active_reservation_per_operator'))
+      ) {
+        await releaseOperatorReservations(opKey);
+        const retryRes = await supabase.rpc('claim_next_coil_atomic', {
+          p_operator_id: user.id.toString(),
+          p_sheet_name: selectedDiam
+        });
+        data = retryRes.data;
+        error = retryRes.error;
+      }
 
       if (error) {
         console.error("Error al reclamar bobina atómica:", error);
@@ -246,29 +263,29 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
             </div>
 
             {/* Data Specifications Grid */}
-            <div className="p-6 grid grid-cols-2 md:grid-cols-4 gap-6 bg-slate-800/40">
-              <div className="space-y-1">
+            <div className="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-800/40">
+              <div className="space-y-0.5">
                 <span className="text-[10px] font-bold text-slate-400 tracking-wider block">COIL / ROLLO</span>
-                <span className="text-lg font-bold text-slate-200">{currentCoil.coil || 'S/N'}</span>
+                <span className="text-base font-bold text-slate-200">{currentCoil.coil || 'S/N'}</span>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <span className="text-[10px] font-bold text-slate-400 tracking-wider block">SAE / MAT.</span>
-                <span className="text-lg font-bold text-slate-200">{currentCoil.sae || 'EST.'}</span>
+                <span className="text-base font-bold text-slate-200">{currentCoil.sae || 'EST.'}</span>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <span className="text-[10px] font-bold text-slate-400 tracking-wider block">PESO (KG)</span>
-                <span className="text-lg font-bold text-slate-200">
+                <span className="text-base font-bold text-slate-200">
                   {currentCoil.peso ? parseFloat(currentCoil.peso).toLocaleString() : '0.00'}
                 </span>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <span className="text-[10px] font-bold text-slate-400 tracking-wider block">SKU</span>
                 <span className="text-xs font-mono font-bold text-slate-400">{currentCoil.sku || '---'}</span>
               </div>
             </div>
 
             {/* Selector de Observaciones de Patio */}
-            <div className="px-6 py-4 bg-slate-900/60 border-t border-slate-800/80">
+            <div className="px-3 py-2 bg-slate-900/60 border-t border-slate-800/80">
               <ObservationSelector
                 value={observacion}
                 onChange={setObservacion}
@@ -277,12 +294,12 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
             </div>
 
             {/* Green Quick Confirm button */}
-            <div className="p-6 bg-slate-950 border-t border-slate-800">
+            <div className="p-3 bg-slate-950 border-t border-slate-800">
               <button
                 type="button"
                 onClick={handleVerify}
                 disabled={confirming}
-                className={`w-full py-5 rounded-2xl text-base font-black tracking-widest text-slate-900 bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 transition duration-150 flex items-center justify-center space-x-3 shadow-lg shadow-emerald-500/20 cursor-pointer ${
+                className={`w-full py-3 rounded-xl text-sm font-black tracking-widest text-slate-900 bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 transition duration-150 flex items-center justify-center space-x-2 shadow-lg shadow-emerald-500/20 cursor-pointer ${
                   confirming ? 'opacity-50 pointer-events-none' : ''
                 }`}
               >

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../services/supabase';
+import { supabase, releaseOperatorReservations } from '../services/supabase';
 import { sheetSyncService } from '../services/sheetSyncService';
 import Mode1SequentialView from './Mode1SequentialView';
 import Mode2CoilSearch from './Mode2CoilSearch';
@@ -21,7 +21,41 @@ export default function MainDashboard() {
   // Estados de Verificación (Modo 1 & 2)
   const [selectedDiam, setSelectedDiam] = useState('');
   const [diameters, setDiameters] = useState([]);
-  const [mode, setMode] = useState('sequential'); // 'sequential' (Modo 1) o 'search' (Modo 2)
+  const [mode1Enabled, setMode1Enabled] = useState(() => {
+    try {
+      return localStorage.getItem('mode1_enabled') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mode, setMode] = useState(() => {
+    try {
+      return localStorage.getItem('mode1_enabled') === 'true' ? 'sequential' : 'search';
+    } catch {
+      return 'search';
+    }
+  }); // 'sequential' (Modo 1) o 'search' (Modo 2)
+
+  useEffect(() => {
+    const syncMode1 = (nextVal) => {
+      const enabled = Boolean(nextVal);
+      setMode1Enabled(enabled);
+      if (!enabled && mode === 'sequential') {
+        releaseOperatorReservations(operatorId);
+        setMode('search');
+      }
+    };
+    const onCustomToggle = (e) => syncMode1(e?.detail);
+    const onStorage = (e) => {
+      if (e.key === 'mode1_enabled') syncMode1(e.newValue === 'true');
+    };
+    window.addEventListener('mode1-toggle', onCustomToggle);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('mode1-toggle', onCustomToggle);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [mode, operatorId]);
   const [history, setHistory] = useState([]);
   
   // Estado de sincronización en vivo
@@ -456,17 +490,23 @@ export default function MainDashboard() {
     }
   };
 
-  // Alternar entre Modo 1 y Modo 2 con liberación atómica de bobinas
+  // Alternar entre Modo 1 y Modo 2 liberando reservas previas antes de cambiar
   const handleModeChange = async (newMode) => {
     if (newMode === mode) return;
+    await releaseOperatorReservations(operatorId);
     setMode(newMode);
-    try {
-      if (operatorId) {
-        await supabase.rpc('release_operator_coils', { p_operator_id: operatorId });
-      }
-    } catch (e) {
-      console.warn('Aviso: Error liberando bobinas al alternar modos:', e);
-    }
+  };
+
+  const handleViewChange = async (newView) => {
+    if (newView === activeView) return;
+    await releaseOperatorReservations(operatorId);
+    setActiveView(newView);
+  };
+
+  const handleDiamChange = async (newDiam) => {
+    if (newDiam === selectedDiam) return;
+    await releaseOperatorReservations(operatorId);
+    setSelectedDiam(newDiam);
   };
 
   // Cerrar sesión con flujo incondicional a prueba de fallos de red o RPC
@@ -698,7 +738,7 @@ export default function MainDashboard() {
           <nav className="flex flex-wrap items-center gap-2 bg-slate-900/90 p-1.5 rounded-xl border border-slate-800 w-full sm:w-fit min-w-0">
             <button
               type="button"
-              onClick={() => setActiveView('verification')}
+              onClick={() => handleViewChange('verification')}
               className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer shrink-0 whitespace-nowrap flex items-center space-x-1.5 ${
                 activeView === 'verification'
                   ? 'bg-slate-800 text-emerald-400 shadow-sm'
@@ -710,7 +750,7 @@ export default function MainDashboard() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('shift_history')}
+              onClick={() => handleViewChange('shift_history')}
               className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer shrink-0 whitespace-nowrap flex items-center space-x-1.5 ${
                 activeView === 'shift_history'
                   ? 'bg-slate-800 text-sky-400 shadow-sm'
@@ -723,7 +763,7 @@ export default function MainDashboard() {
             {canAccessReports && (
               <button
                 type="button"
-                onClick={() => setActiveView('reports')}
+                onClick={() => handleViewChange('reports')}
                 className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-1.5 cursor-pointer shrink-0 whitespace-nowrap ${
                   activeView === 'reports'
                     ? 'bg-slate-800 text-emerald-400 shadow-sm'
@@ -737,7 +777,7 @@ export default function MainDashboard() {
             {canAccessAdmin && (
               <button
                 type="button"
-                onClick={() => setActiveView('admin')}
+                onClick={() => handleViewChange('admin')}
                 className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-1.5 cursor-pointer shrink-0 whitespace-nowrap ${
                   activeView === 'admin'
                     ? 'bg-slate-800 text-emerald-400 shadow-sm'
@@ -822,49 +862,51 @@ export default function MainDashboard() {
         {activeView === 'verification' && (
           <div className="space-y-4 sm:space-y-6 flex-1 flex flex-col justify-start max-w-full">
             {/* Selector de Modos (Tabs) con liberación atómica */}
-            <div className={`bg-slate-950 p-1 rounded-2xl border border-slate-850 grid grid-cols-3 gap-1 sm:gap-2 shadow-inner transition-opacity ${
+            <div className={`relative z-10 bg-slate-950 p-1 rounded-2xl border border-slate-850 grid ${mode1Enabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 sm:gap-2 shadow-inner transition-opacity ${
               !importacionActiva ? 'opacity-40 pointer-events-none select-none' : ''
             }`}>
-              <button
-                type="button"
-                disabled={!importacionActiva}
-                onClick={() => handleModeChange('sequential')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
-                  mode === 'sequential'
-                    ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-md'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">MODO 1: SECUENCIAL</span>
-              </button>
+              {mode1Enabled && (
+                <button
+                  type="button"
+                  disabled={!importacionActiva}
+                  onClick={() => handleModeChange('sequential')}
+                  className={`touch-manipulation py-2 sm:py-3 rounded-xl text-xs sm:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center justify-center space-x-1.5 cursor-pointer ${
+                    mode === 'sequential'
+                      ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-md'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="truncate">Secuencial</span>
+                </button>
+              )}
               
               <button
                 type="button"
                 disabled={!importacionActiva}
                 onClick={() => handleModeChange('search')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
+                className={`touch-manipulation py-2 sm:py-3 rounded-xl text-xs sm:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center justify-center space-x-1.5 cursor-pointer ${
                   mode === 'search'
                     ? 'bg-slate-800 text-sky-400 border border-slate-700 shadow-md'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
                 }`}
               >
                 <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">MODO 2: COLADA/COIL</span>
+                <span className="truncate">Colada</span>
               </button>
 
               <button
                 type="button"
                 disabled={!importacionActiva}
                 onClick={() => handleModeChange('no_label')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
+                className={`touch-manipulation py-2 sm:py-3 rounded-xl text-xs sm:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 flex items-center justify-center space-x-1.5 cursor-pointer ${
                   mode === 'no_label'
                     ? 'bg-slate-800 text-amber-400 border border-slate-700 shadow-md'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
                 }`}
               >
                 <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">MODO 3: SIN ETIQUETA</span>
+                <span className="truncate">Sin etiqueta</span>
               </button>
             </div>
 
@@ -926,8 +968,8 @@ export default function MainDashboard() {
                         <button
                           key={d}
                           type="button"
-                          onClick={() => setSelectedDiam(d)}
-                          className={`px-4 sm:px-6 py-2 sm:py-3 rounded-full text-xs sm:text-sm font-black tracking-wider transition-all border whitespace-nowrap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer flex-shrink-0 ${
+                          onClick={() => handleDiamChange(d)}
+                          className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs font-black tracking-wider transition-all border whitespace-nowrap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer flex-shrink-0 ${
                             selectedDiam === d
                               ? 'bg-sky-500 hover:bg-sky-400 text-slate-900 border-sky-400 font-extrabold shadow-lg shadow-sky-500/20'
                               : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700 hover:border-slate-500 hover:text-white'
@@ -942,7 +984,7 @@ export default function MainDashboard() {
 
                 {/* Renderizado de Vistas según Modo */}
                 {selectedDiam ? (
-                  <div className="flex-grow flex flex-col justify-center py-4">
+                  <div className="flex-grow flex flex-col justify-start py-1">
                     {mode === 'sequential' ? (
                       <Mode1SequentialView
                         selectedDiam={selectedDiam}
