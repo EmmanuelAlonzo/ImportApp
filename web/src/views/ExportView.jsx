@@ -764,7 +764,7 @@ export default function ExportView() {
           <button
             type="button"
             onClick={clearFilters}
-            className="px-4 py-2 border border-slate-600 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+            className="px-4 py-2 border border-slate-600 hover:bg-slate-700 hover:text-white text-slate-300 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
           >
             LIMPIAR FILTROS
           </button>
@@ -772,7 +772,7 @@ export default function ExportView() {
           <button
             type="button"
             onClick={fetchReportData}
-            className="px-4 py-2 border border-sky-500/40 hover:bg-sky-500/10 text-sky-400 rounded-xl text-xs font-bold transition flex items-center space-x-1 cursor-pointer"
+            className="px-4 py-2 border border-sky-500/40 hover:bg-sky-500/15 hover:border-sky-400 text-sky-400 rounded-xl text-xs font-bold transition flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>ACTUALIZAR DATOS</span>
@@ -790,18 +790,20 @@ export default function ExportView() {
 
         <div className="flex space-x-3">
           <button
+            type="button"
             onClick={handleExportCSV}
             disabled={!filteredRecords || filteredRecords.length === 0}
-            className="px-5 py-3 bg-slate-800 border border-slate-700 hover:bg-slate-750 text-slate-200 hover:text-white rounded-xl text-xs font-black tracking-wider transition active:scale-95 flex items-center space-x-2 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            className="px-5 py-3 bg-slate-800 border border-slate-700 hover:bg-slate-700 hover:border-slate-500 text-slate-200 hover:text-white rounded-xl text-xs font-black tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center space-x-2 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>DESCARGAR CSV</span>
           </button>
 
           <button
+            type="button"
             onClick={handleExportExcel}
             disabled={!filteredRecords || filteredRecords.length === 0}
-            className="px-5 py-3 bg-emerald-500 text-slate-900 hover:bg-emerald-400 rounded-xl text-xs font-black tracking-wider transition active:scale-95 flex items-center space-x-2 shadow-lg shadow-emerald-500/10 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            className="px-5 py-3 bg-emerald-500 text-slate-900 hover:bg-emerald-400 rounded-xl text-xs font-black tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex items-center space-x-2 shadow-lg shadow-emerald-500/10 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>EXPORTAR A EXCEL (.XLSX)</span>
@@ -818,7 +820,7 @@ export default function ExportView() {
       )}
 
       {/* 6. Tabla de Auditoría Detallada */}
-      <div className="bg-slate-800 border border-slate-700 rounded-3xl overflow-hidden shadow-xl">
+      <div className="bg-slate-800 border border-slate-700 rounded-3xl shadow-xl">
         {loading ? (
           <div className="p-16 text-center flex flex-col items-center justify-center space-y-4">
             <Loader2 className="w-8 h-8 text-sky-400 animate-spin" />
@@ -829,10 +831,10 @@ export default function ExportView() {
             No se encontraron registros que coincidan con los filtros aplicados.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:max-h-[70vh] overflow-y-auto rounded-3xl">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-950/50 border-b border-slate-700 text-[10px] font-black text-slate-400 tracking-wider">
+              <thead className="sticky top-0 z-10 bg-slate-950">
+                <tr className="bg-slate-950/90 border-b border-slate-700 text-[10px] font-black text-slate-400 tracking-wider">
                   <th className="p-4">LOTE</th>
                   <th className="p-4">DIÁMETRO</th>
                   <th className="p-4">SKU</th>

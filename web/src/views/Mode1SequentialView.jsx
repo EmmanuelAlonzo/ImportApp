@@ -2,12 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabase';
 import { useAuth } from '../context/AuthContext';
 import { sheetSyncService } from '../services/sheetSyncService';
+import ObservationSelector from '../components/ObservationSelector';
 import { CheckCircle, Barcode, AlertTriangle } from 'lucide-react';
 
 export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
   const { user, operatorId } = useAuth();
   const [currentCoil, setCurrentCoil] = useState(null);
   const [upcomingRolls, setUpcomingRolls] = useState([]);
+  const [observacion, setObservacion] = useState(null);
   const [loading, setLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
@@ -92,6 +94,7 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
 
       const coil = data && data.length > 0 ? data[0] : (data && typeof data === 'object' && data.id ? data : null);
       setCurrentCoil(coil);
+      setObservacion(coil?.observacion || null);
       await fetchUpcomingRolls(coil?.id);
     } catch (err) {
       console.error('Error claiming coil atomic:', err.message);
@@ -148,11 +151,13 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
 
     try {
       // 1. UPDATE de verificación en Supabase liberando la reserva
+      const cleanObs = observacion && String(observacion).trim() !== '' ? observacion : null;
       const updatePayload = {
         is_verified: true,
         verified_at: verifyTimestamp,
         verified_by: operatorName,
         verification_mode: 'Modo 1',
+        observacion: cleanObs,
         reserved_by: null,
         updated_at: verifyTimestamp,
       };
@@ -185,11 +190,13 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
         verified_at: verifyTimestamp,
         verified_by: operatorName,
         verification_mode: 'Modo 1',
+        observacion: cleanObs,
         sheet_name: targetCoil.sheet_name || selectedDiam,
         spreadsheet_id: targetCoil.spreadsheet_id,
       };
 
       sheetSyncService.addToQueue(verifiedRecord);
+      setObservacion(null);
 
       if (onVerifySuccess) {
         onVerifySuccess(verifiedRecord);
@@ -260,13 +267,22 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
               </div>
             </div>
 
+            {/* Selector de Observaciones de Patio */}
+            <div className="px-6 py-4 bg-slate-900/60 border-t border-slate-800/80">
+              <ObservationSelector
+                value={observacion}
+                onChange={setObservacion}
+                disabled={confirming}
+              />
+            </div>
+
             {/* Green Quick Confirm button */}
             <div className="p-6 bg-slate-950 border-t border-slate-800">
               <button
                 type="button"
                 onClick={handleVerify}
                 disabled={confirming}
-                className={`w-full py-5 rounded-2xl text-base font-black tracking-widest text-slate-900 bg-emerald-500 hover:bg-emerald-400 active:scale-98 transition duration-150 flex items-center justify-center space-x-3 shadow-lg shadow-emerald-500/20 cursor-pointer ${
+                className={`w-full py-5 rounded-2xl text-base font-black tracking-widest text-slate-900 bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 transition duration-150 flex items-center justify-center space-x-3 shadow-lg shadow-emerald-500/20 cursor-pointer ${
                   confirming ? 'opacity-50 pointer-events-none' : ''
                 }`}
               >
@@ -289,7 +305,7 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
                   <span className="text-[9px] text-slate-500 font-mono">Orden secuencial</span>
                 </div>
                 <div
-                  className="divide-y divide-slate-800/60 max-h-48 overflow-y-auto touch-pan-y overscroll-contain"
+                  className="divide-y divide-slate-800/60 max-h-48 md:max-h-72 overflow-y-auto touch-pan-y"
                   style={{
                     overflowY: 'auto',
                     touchAction: 'pan-y',

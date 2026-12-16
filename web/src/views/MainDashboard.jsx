@@ -7,6 +7,7 @@ import Mode2CoilSearch from './Mode2CoilSearch';
 import Mode3NoLabelView from './Mode3NoLabelView';
 import ExportView from './ExportView';
 import AdminDashboardView from './AdminDashboardView';
+import ShiftHistoryView from './ShiftHistoryView';
 import ErrorBoundary from '../components/ErrorBoundary';
 import ReconciledRollsBoard from './ReconciledRollsBoard';
 import { LogOut, RefreshCw, Shield, Layers, Search, CheckCircle, CheckCircle2, Loader2, AlertCircle, AlertTriangle, Send, FileSpreadsheet, Settings, UploadCloud, Clock, ShieldCheck, Database, Tag, ClipboardList, Play, Square } from 'lucide-react';
@@ -14,7 +15,7 @@ import { LogOut, RefreshCw, Shield, Layers, Search, CheckCircle, CheckCircle2, L
 export default function MainDashboard() {
   const { user, operatorId, logout, checkPermission } = useAuth();
   
-  // Vistas activas: 'verification' | 'reports' | 'admin'
+  // Vistas activas: 'verification' | 'shift_history' | 'reports' | 'admin'
   const [activeView, setActiveView] = useState('verification');
   
   // Estados de Verificación (Modo 1 & 2)
@@ -69,6 +70,34 @@ export default function MainDashboard() {
       setActiveView('verification');
     }
   }, [activeView, canAccessReports, canAccessAdmin]);
+
+  // Heartbeat periódico (45s) para mantener activas las reservas propias y limpiar reservas colgadas (>3 min)
+  useEffect(() => {
+    if (!operatorId) return;
+    const sendHeartbeat = async () => {
+      try {
+        const nowIso = new Date().toISOString();
+        await supabase
+          .from('registros_importacion')
+          .update({ reserved_at: nowIso })
+          .eq('reserved_by', String(operatorId))
+          .or('is_verified.is.null,is_verified.eq.false');
+
+        const cutoffIso = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+        await supabase
+          .from('registros_importacion')
+          .update({ reserved_by: null, reserved_at: null })
+          .lt('reserved_at', cutoffIso)
+          .or('is_verified.is.null,is_verified.eq.false')
+          .not('reserved_by', 'is', null);
+      } catch (err) {
+        // Silencioso para no interrumpir la operación en planta
+      }
+    };
+
+    const intervalId = setInterval(sendHeartbeat, 45000);
+    return () => clearInterval(intervalId);
+  }, [operatorId]);
 
   // Consultar estado global de importación desde app_config
   const fetchImportStatus = async () => {
@@ -276,6 +305,23 @@ export default function MainDashboard() {
       fetchActiveDiameters(false);
     }
   }, [activeView]);
+
+  // Soporte de tecla Escape para cerrar modales de confirmación en PC
+  useEffect(() => {
+    if (!showCloseModal && !showFinalizeTurnModal) return;
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (showCloseModal && !flushing) {
+        setShowCloseModal(false);
+      }
+      if (showFinalizeTurnModal && !finalizingTurn) {
+        setShowFinalizeTurnModal(false);
+        setFinalizeError('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showCloseModal, showFinalizeTurnModal, flushing, finalizingTurn]);
 
   // Consulta exacta de métricas para el Panel de Avance Global
   const fetchMetrics = async () => {
@@ -490,22 +536,22 @@ export default function MainDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans max-w-full overflow-x-hidden">
-      {/* Header Turno - Mobile First */}
-      <header className="bg-slate-950 p-3 sm:p-4 border-b-2 border-red-600 shadow-lg sticky top-0 z-40 max-w-full">
-        <div className="max-w-5xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3 sm:gap-4">
-          {/* Fila 1 Móvil / Izquierda Escritorio: Identificación del operario y Botones de Acción Móviles */}
-          <div className="flex items-center justify-between w-full md:w-auto gap-2">
+    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans max-w-full overflow-x-clip">
+      {/* Header Turno - Responsive PC y Android */}
+      <header className="bg-slate-950 px-3 sm:px-6 pt-3.5 pb-4 sm:pt-4 sm:pb-5 border-b-2 border-red-600 shadow-lg sticky top-0 z-40 max-w-full">
+        <div className="max-w-5xl mx-auto flex flex-col gap-3">
+          {/* Fila 1: Identificación del operario y Botones de Acción */}
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-900 border border-slate-700 rounded-xl flex items-center justify-center flex-shrink-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-900 border border-slate-700 rounded-xl flex items-center justify-center shrink-0">
                 <Shield className="w-4 h-4 sm:w-5 sm:h-5 text-red-500" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center space-x-1.5 sm:space-x-2">
+                <div className="flex items-center space-x-1.5 sm:space-x-2 min-w-0">
                   <h1 className="text-[10px] sm:text-sm font-black tracking-widest text-red-500 uppercase truncate">
                     ENTERPRISE v4.8
                   </h1>
-                  <span className="text-[8px] sm:text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-black tracking-wide">
+                  <span className="text-[8px] sm:text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-black tracking-wide shrink-0">
                     {user?.rol?.toUpperCase()}
                   </span>
                 </div>
@@ -515,16 +561,15 @@ export default function MainDashboard() {
               </div>
             </div>
 
-            {/* Acciones Móviles (sm:hidden) */}
-            <div className="flex items-center space-x-1.5 flex-shrink-0 sm:hidden">
-              {/* Botón Reetiquetado Móvil (visible para todos) */}
+            {/* Acciones Móviles (< sm) con flex-wrap para evitar cortes en borde derecho */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 sm:hidden">
               <button
                 type="button"
                 onClick={() => setShowReconciledBoard(true)}
-                className="px-2 py-1.5 bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-600/50 rounded-xl transition active:scale-95 flex items-center space-x-1 cursor-pointer text-xs font-black shadow-sm"
+                className="px-2.5 py-1.5 bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-600/50 rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 flex items-center space-x-1 cursor-pointer text-xs font-black shadow-sm shrink-0 whitespace-nowrap"
                 title="Tabla de Reetiquetado de Rollos"
               >
-                <ClipboardList className="w-3.5 h-3.5 text-amber-400" />
+                <ClipboardList className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="text-[10px] font-black">Reetiquetar</span>
                 {reconciledCount > 0 && (
                   <span className="bg-amber-500 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded-full font-mono">
@@ -533,26 +578,25 @@ export default function MainDashboard() {
                 )}
               </button>
 
-              {/* Botón Iniciar / Finalizar Importación (Móvil) */}
               {canControlImport && (
                 !importacionActiva ? (
                   <button
                     type="button"
                     onClick={toggleEstadoImportacion}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase tracking-wider transition-all shadow-md cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase tracking-wider transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
                     title="Iniciar Importación"
                   >
-                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <Play className="w-3.5 h-3.5 fill-white shrink-0" />
                     <span>Iniciar</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={toggleEstadoImportacion}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white font-bold text-[10px] uppercase tracking-wider transition-all shadow-md cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white font-bold text-[10px] uppercase tracking-wider transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
                     title="Finalizar Importación"
                   >
-                    <Square className="w-3.5 h-3.5 fill-white" />
+                    <Square className="w-3.5 h-3.5 fill-white shrink-0" />
                     <span>Fin Imp.</span>
                   </button>
                 )
@@ -565,78 +609,34 @@ export default function MainDashboard() {
                     setFinalizeError('');
                     setShowFinalizeTurnModal(true);
                   }}
-                  className="px-2.5 py-1.5 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-400 border border-emerald-600/50 rounded-xl transition active:scale-95 flex items-center space-x-1 cursor-pointer text-xs font-black shadow-sm"
+                  className="px-2.5 py-1.5 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-400 border border-emerald-600/50 rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-1 cursor-pointer text-xs font-black shadow-sm shrink-0 whitespace-nowrap"
                   title="Finalizar Turno e inyectar a Google Drive"
                 >
-                  <UploadCloud className="w-3.5 h-3.5 text-emerald-400" />
+                  <UploadCloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span className="text-[10px] font-black">Corte</span>
                 </button>
               )}
+
               <button
                 type="button"
                 onClick={() => setShowCloseModal(true)}
-                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition active:scale-95 flex items-center space-x-1 cursor-pointer text-xs font-bold"
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 flex items-center space-x-1 cursor-pointer text-xs font-bold shrink-0 whitespace-nowrap"
                 title="Cerrar sesión de operario"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
                 <span className="text-[10px]">Cerrar</span>
               </button>
             </div>
-          </div>
 
-          {/* Fila 2 Móvil / Derecha Escritorio: Tabs de Navegación y Acciones Desktop */}
-          <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
-            {/* Contenedor de pestañas: overflow-x-auto whitespace-nowrap scrollbar-none flex gap-2 px-2 */}
-            <nav className="w-full md:w-auto bg-slate-900 p-1 rounded-xl border border-slate-800 overflow-x-auto whitespace-nowrap scrollbar-none flex gap-2 px-2 touch-pan-x overscroll-contain">
-              <button
-                onClick={() => setActiveView('verification')}
-                className={`px-3 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition cursor-pointer flex-shrink-0 flex items-center space-x-1.5 ${
-                  activeView === 'verification'
-                    ? 'bg-slate-800 text-emerald-400 shadow-sm'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>VERIFICACIÓN</span>
-              </button>
-              {canAccessReports && (
-                <button
-                  onClick={() => setActiveView('reports')}
-                  className={`px-3 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition flex items-center space-x-1.5 cursor-pointer flex-shrink-0 ${
-                    activeView === 'reports'
-                      ? 'bg-slate-800 text-emerald-400 shadow-sm'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>REPORTERÍA</span>
-                </button>
-              )}
-              {canAccessAdmin && (
-                <button
-                  onClick={() => setActiveView('admin')}
-                  className={`px-3 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition flex items-center space-x-1.5 cursor-pointer flex-shrink-0 ${
-                    activeView === 'admin'
-                      ? 'bg-slate-800 text-emerald-400 shadow-sm'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  <span>ADMINISTRACIÓN</span>
-                </button>
-              )}
-            </nav>
-
-            {/* Acciones en Escritorio (sm:flex) */}
-            <div className="hidden sm:flex items-center space-x-2.5 flex-shrink-0">
-              {/* Botón Tabla de Reetiquetado - Accesible para todos */}
+            {/* Acciones en Escritorio (>= sm) con flex-wrap para nunca recortar Cerrar Sesión */}
+            <div className="hidden sm:flex flex-wrap items-center justify-end gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setShowReconciledBoard(true)}
-                className="p-2.5 bg-amber-950/70 hover:bg-amber-900/80 text-amber-300 border border-amber-600/50 hover:border-amber-500 rounded-xl transition duration-150 active:scale-95 flex items-center space-x-2 cursor-pointer shadow-md shadow-amber-950/30"
+                className="px-3 py-2 bg-amber-950/70 hover:bg-amber-900/80 text-amber-300 border border-amber-600/50 hover:border-amber-500 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 flex items-center space-x-2 cursor-pointer shadow-md shadow-amber-950/30 shrink-0 whitespace-nowrap"
                 title="Ver tabla y guía de reetiquetado de rollos conciliados"
               >
-                <ClipboardList className="w-4 h-4 text-amber-400" />
+                <ClipboardList className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="text-xs font-black tracking-wider">TABLA DE REETIQUETADO</span>
                 {reconciledCount > 0 && (
                   <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
@@ -645,23 +645,24 @@ export default function MainDashboard() {
                 )}
               </button>
 
-              {/* Botón Iniciar / Finalizar Importación (Escritorio) */}
               {canControlImport && (
                 !importacionActiva ? (
                   <button
                     type="button"
                     onClick={toggleEstadoImportacion}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-emerald-950/50 cursor-pointer"
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 shadow-lg shadow-emerald-950/50 cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    <Play className="w-4 h-4 fill-white" /> Iniciar Importación
+                    <Play className="w-4 h-4 fill-white shrink-0" />
+                    <span>Iniciar Importación</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={toggleEstadoImportacion}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-rose-950/50 cursor-pointer"
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white font-bold text-xs uppercase tracking-wider transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 shadow-lg shadow-rose-950/50 cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    <Square className="w-4 h-4 fill-white" /> Finalizar Importación
+                    <Square className="w-4 h-4 fill-white shrink-0" />
+                    <span>Finalizar Importación</span>
                   </button>
                 )
               )}
@@ -673,29 +674,86 @@ export default function MainDashboard() {
                     setFinalizeError('');
                     setShowFinalizeTurnModal(true);
                   }}
-                  className="p-2.5 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-400 border border-emerald-600/50 hover:border-emerald-500 rounded-xl transition duration-150 active:scale-95 flex items-center space-x-2 cursor-pointer shadow-md shadow-emerald-950/30"
+                  className="px-3 py-2 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-400 border border-emerald-600/50 hover:border-emerald-500 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-2 cursor-pointer shadow-md shadow-emerald-950/30 shrink-0 whitespace-nowrap"
                   title="Finalizar turno y volcar datos a Google Drive"
                 >
-                  <UploadCloud className="w-4 h-4 text-emerald-400" />
+                  <UploadCloud className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span className="text-xs font-black tracking-wider">Finalizar Turno</span>
                 </button>
               )}
+
               <button
                 type="button"
                 onClick={() => setShowCloseModal(true)}
-                className="p-2.5 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition duration-150 active:scale-95 flex items-center space-x-2 cursor-pointer"
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 flex items-center space-x-2 cursor-pointer shrink-0 whitespace-nowrap"
                 title="Cerrar sesión de operario"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4 shrink-0" />
                 <span className="text-xs font-bold">Cerrar Sesión</span>
               </button>
             </div>
           </div>
+
+          {/* Fila 2: Pestañas de Navegación sin recorte ni scroll horizontal estrecho */}
+          <nav className="flex flex-wrap items-center gap-2 bg-slate-900/90 p-1.5 rounded-xl border border-slate-800 w-full sm:w-fit min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('verification')}
+              className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer shrink-0 whitespace-nowrap flex items-center space-x-1.5 ${
+                activeView === 'verification'
+                  ? 'bg-slate-800 text-emerald-400 shadow-sm'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>VERIFICACIÓN</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('shift_history')}
+              className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer shrink-0 whitespace-nowrap flex items-center space-x-1.5 ${
+                activeView === 'shift_history'
+                  ? 'bg-slate-800 text-sky-400 shadow-sm'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>MI TURNO</span>
+            </button>
+            {canAccessReports && (
+              <button
+                type="button"
+                onClick={() => setActiveView('reports')}
+                className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-1.5 cursor-pointer shrink-0 whitespace-nowrap ${
+                  activeView === 'reports'
+                    ? 'bg-slate-800 text-emerald-400 shadow-sm'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>REPORTE</span>
+              </button>
+            )}
+            {canAccessAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveView('admin')}
+                className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-black tracking-wider transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center space-x-1.5 cursor-pointer shrink-0 whitespace-nowrap ${
+                  activeView === 'admin'
+                    ? 'bg-slate-800 text-emerald-400 shadow-sm'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5 shrink-0" />
+                <span>ADMINISTRACIÓN</span>
+              </button>
+            )}
+          </nav>
         </div>
       </header>
 
       {/* Main View Area */}
-      <main className="flex-1 p-3 sm:p-6 max-w-5xl w-full mx-auto flex flex-col space-y-4 sm:space-y-6">
+      <main className="flex-1 px-3 sm:px-6 pt-5 sm:pt-7 pb-6 max-w-5xl w-full mx-auto flex flex-col space-y-4 sm:space-y-6">
         
         {/* Panel de Avance Global (Grid compacto 2x2 en móviles, 4 cols en escritorio) */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3.5">
@@ -771,10 +829,10 @@ export default function MainDashboard() {
                 type="button"
                 disabled={!importacionActiva}
                 onClick={() => handleModeChange('sequential')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
+                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
                   mode === 'sequential'
                     ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-md'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -785,10 +843,10 @@ export default function MainDashboard() {
                 type="button"
                 disabled={!importacionActiva}
                 onClick={() => handleModeChange('search')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
+                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
                   mode === 'search'
                     ? 'bg-slate-800 text-sky-400 border border-slate-700 shadow-md'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
                 }`}
               >
                 <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -799,10 +857,10 @@ export default function MainDashboard() {
                 type="button"
                 disabled={!importacionActiva}
                 onClick={() => handleModeChange('no_label')}
-                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
+                className={`py-2 sm:py-3.5 rounded-xl text-[10px] sm:text-xs md:text-sm font-black tracking-wider transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 flex items-center justify-center space-x-1 sm:space-x-2 cursor-pointer ${
                   mode === 'no_label'
                     ? 'bg-slate-800 text-amber-400 border border-slate-700 shadow-md'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
                 }`}
               >
                 <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -846,8 +904,9 @@ export default function MainDashboard() {
                       Diámetro Activo Seleccionado
                     </h2>
                     <button
+                      type="button"
                       onClick={() => fetchActiveDiameters(false)}
-                      className="p-1 text-slate-400 hover:text-white rounded transition duration-150"
+                      className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
                       title="Refrescar diámetros"
                       disabled={loadingDiams}
                     >
@@ -861,22 +920,17 @@ export default function MainDashboard() {
                     </div>
                   ) : (
                     <div
-                      className="flex space-x-2 sm:space-x-3 overflow-x-auto scrollbar-none flex-nowrap px-1 py-1.5 max-w-full touch-pan-x overscroll-contain"
-                      style={{
-                        overflowX: 'auto',
-                        touchAction: 'pan-x',
-                        WebkitOverflowScrolling: 'touch',
-                      }}
+                      className="flex space-x-2 sm:space-x-3 md:space-x-0 md:gap-2.5 overflow-x-auto md:overflow-visible flex-nowrap md:flex-wrap scrollbar-none px-1 py-1.5 max-w-full touch-pan-x"
                     >
                       {diameters.map((d) => (
                         <button
                           key={d}
                           type="button"
                           onClick={() => setSelectedDiam(d)}
-                          className={`px-4 sm:px-6 py-2 sm:py-3 rounded-full text-xs sm:text-sm font-black tracking-wider transition-all border whitespace-nowrap active:scale-95 cursor-pointer flex-shrink-0 ${
+                          className={`px-4 sm:px-6 py-2 sm:py-3 rounded-full text-xs sm:text-sm font-black tracking-wider transition-all border whitespace-nowrap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer flex-shrink-0 ${
                             selectedDiam === d
-                              ? 'bg-sky-500 text-slate-900 border-sky-400 font-extrabold shadow-lg shadow-sky-500/20'
-                              : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-750 hover:text-white'
+                              ? 'bg-sky-500 hover:bg-sky-400 text-slate-900 border-sky-400 font-extrabold shadow-lg shadow-sky-500/20'
+                              : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700 hover:border-slate-500 hover:text-white'
                           }`}
                         >
                           {d.toUpperCase().includes('MM') ? d : `${d} MM`}
@@ -937,7 +991,7 @@ export default function MainDashboard() {
                       </div>
                     ) : (
                       <div
-                        className="divide-y divide-slate-900 max-h-60 sm:max-h-72 overflow-y-auto touch-pan-y overscroll-contain"
+                        className="divide-y divide-slate-900 max-h-60 sm:max-h-72 md:max-h-96 overflow-y-auto touch-pan-y"
                         style={{
                           overflowY: 'auto',
                           touchAction: 'pan-y',
@@ -984,6 +1038,16 @@ export default function MainDashboard() {
           </div>
         )}
 
+        {activeView === 'shift_history' && (
+          <ErrorBoundary fallbackTitle="Error al cargar Historial del Turno">
+            <ShiftHistoryView
+              user={user}
+              sessionHistory={history}
+              queueLength={queueLength}
+            />
+          </ErrorBoundary>
+        )}
+
         {activeView === 'reports' && canAccessReports && (
           <ErrorBoundary fallbackTitle="Error al cargar Reportería">
             <ExportView />
@@ -1000,8 +1064,8 @@ export default function MainDashboard() {
 
       {/* Modal de Confirmación Cerrar Sesión */}
       {showCloseModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-6">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-8 shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-6 overflow-y-auto">
+          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-8 shadow-2xl space-y-6 my-auto">
             <div className="w-14 h-14 bg-red-950 border border-red-500/40 rounded-2xl flex items-center justify-center mx-auto text-red-500">
               <LogOut className="w-6 h-6" />
             </div>
@@ -1018,7 +1082,7 @@ export default function MainDashboard() {
                 type="button"
                 onClick={handleConfirmCloseTurn}
                 disabled={flushing}
-                className="w-full py-4 bg-red-600 hover:bg-red-500 text-slate-900 rounded-2xl font-black tracking-widest text-sm transition flex items-center justify-center space-x-2 cursor-pointer"
+                className="w-full py-4 bg-red-600 hover:bg-red-500 text-slate-900 rounded-2xl font-black tracking-widest text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 flex items-center justify-center space-x-2 cursor-pointer"
               >
                 {flushing ? (
                   <>
@@ -1037,7 +1101,7 @@ export default function MainDashboard() {
                 type="button"
                 onClick={() => setShowCloseModal(false)}
                 disabled={flushing}
-                className="w-full py-4 bg-slate-700 hover:bg-slate-650 text-white rounded-2xl font-black tracking-widest text-sm transition cursor-pointer"
+                className="w-full py-4 bg-slate-700 hover:bg-slate-600 text-white rounded-2xl font-black tracking-widest text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
               >
                 CANCELAR
               </button>
@@ -1049,8 +1113,8 @@ export default function MainDashboard() {
       {/* Modal de Confirmación Finalizar Turno (Admin / Supervisor / Verificador) */}
       {showFinalizeTurnModal && canFinalizeTurn && (
         <ErrorBoundary fallbackTitle="Error en el modal de Finalizar Turno">
-          <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6">
-            <div className="w-full max-w-lg bg-slate-800 border border-slate-700 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+          <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6 overflow-y-auto">
+            <div className="w-full max-w-lg bg-slate-800 border border-slate-700 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 my-auto">
               <div className="w-14 h-14 bg-emerald-950 border border-emerald-500/40 rounded-2xl flex items-center justify-center mx-auto text-emerald-400">
                 <UploadCloud className="w-7 h-7" />
               </div>
@@ -1105,7 +1169,7 @@ export default function MainDashboard() {
                   type="button"
                   onClick={handleConfirmFinalizeTurn}
                   disabled={finalizingTurn}
-                  className="w-full py-4 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 text-slate-900 rounded-2xl font-black tracking-widest text-sm transition flex items-center justify-center space-x-2 cursor-pointer shadow-lg shadow-emerald-500/20"
+                  className="w-full py-4 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 text-slate-900 rounded-2xl font-black tracking-widest text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex items-center justify-center space-x-2 cursor-pointer shadow-lg shadow-emerald-500/20"
                 >
                   {finalizingTurn ? (
                     <>
@@ -1127,7 +1191,7 @@ export default function MainDashboard() {
                     setFinalizeError('');
                   }}
                   disabled={finalizingTurn}
-                  className="w-full py-4 bg-slate-700 hover:bg-slate-650 text-white rounded-2xl font-black tracking-widest text-sm transition cursor-pointer"
+                  className="w-full py-4 bg-slate-700 hover:bg-slate-600 text-white rounded-2xl font-black tracking-widest text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
                 >
                   CANCELAR
                 </button>

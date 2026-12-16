@@ -1,5 +1,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+    columnIndexToLetter,
+    formatSheetRange,
+    parseSheetLayout,
+    resolveTargetUsuarioCol,
+    type SheetLayout,
+} from "../_shared/sheetParser.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -76,7 +83,9 @@ function cleanPrivateKey(rawKey: string): Uint8Array {
     }
     return bytes;
   } catch (err: any) {
-    throw new Error(`Fallo al decodificar base64 de GOOGLE_PRIVATE_KEY: ${err.message}`);
+    throw new Error(
+      `Fallo al decodificar base64 de GOOGLE_PRIVATE_KEY: ${err.message}`,
+    );
   }
 }
 
@@ -208,7 +217,9 @@ serve(async (req: Request) => {
       const { data: dbRecords, error: dbErr } = await query;
 
       if (dbErr) {
-        throw new Error(`Error consultando registros en Supabase: ${dbErr.message}`);
+        throw new Error(
+          `Error consultando registros en Supabase: ${dbErr.message}`,
+        );
       }
       recordsToProcess = dbRecords || [];
     } else if (Array.isArray(body.records)) {
@@ -245,7 +256,8 @@ serve(async (req: Request) => {
     if (validRecords.length === 0) {
       return new Response(
         JSON.stringify({
-          message: "Nada que escribir (no hay registros verificados con row_number)",
+          message:
+            "Nada que escribir (no hay registros verificados con row_number)",
           count: 0,
         }),
         {
@@ -294,8 +306,76 @@ serve(async (req: Request) => {
       );
     }
 
-    // 3. Mapear cada registro a su rango de celdas H:J
-    const updateRanges = validRecords.map((item) => {
+    // 3. Detectar dinámicamente encabezados y columnas por cada hoja involucrada
+    const uniqueSheets = [
+      ...new Set(validRecords.map((item) => item.sheet_name || "Hoja1")),
+    ];
+
+    const layoutBySheet = new Map<
+      string,
+      {
+        layout: SheetLayout;
+        usuarioColIndex: number;
+        needsHeaderCreation: boolean;
+      }
+    >();
+
+    for (const sheetName of uniqueSheets) {
+      const previewRange = formatSheetRange(sheetName, "A1:O35");
+      const previewUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(previewRange)}`;
+      const previewRes = await fetch(previewUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const previewData = await previewRes.json();
+
+      if (previewData.error) {
+        throw new Error(
+          `Error leyendo encabezados de '${sheetName}': ${JSON.stringify(previewData.error)}`,
+        );
+      }
+
+      const layout = parseSheetLayout(previewData.values || []);
+      if (!layout) {
+        throw new Error(
+          `No se detectó fila de encabezados válida en '${sheetName}' (rango A1:O35).`,
+        );
+      }
+
+      const { colIndex: usuarioColIndex, needsHeaderCreation } =
+        resolveTargetUsuarioCol(layout);
+
+      layoutBySheet.set(sheetName, {
+        layout,
+        usuarioColIndex,
+        needsHeaderCreation,
+      });
+    }
+
+    // 4. Construir actualizaciones no contiguas por celda (Checkbox, Fecha, Usuario y Observaciones opcional)
+    const updateRanges: Array<{ range: string; values: any[][] }> = [];
+    const headerWrittenSheets = new Set<string>();
+    const syncedRecordIds: any[] = [];
+    let syncedCount = 0;
+
+    for (const item of validRecords) {
+      const sheetName = item.sheet_name || "Hoja1";
+      const sheetInfo = layoutBySheet.get(sheetName);
+      if (!sheetInfo) continue;
+
+      const { layout, usuarioColIndex, needsHeaderCreation } = sheetInfo;
+
+      // Si no existía columna "Usuario", crear el encabezado una sola vez por hoja en la fila de encabezados
+      if (needsHeaderCreation && !headerWrittenSheets.has(sheetName)) {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(usuarioColIndex)}${layout.headerRowNumber}`,
+          ),
+          values: [["Usuario"]],
+        });
+        headerWrittenSheets.add(sheetName);
+      }
+
       const date = new Date(item.verified_at || Date.now());
       const yyyy = date.getFullYear();
       const mm = String(date.getMonth() + 1).padStart(2, "0");
@@ -305,17 +385,72 @@ serve(async (req: Request) => {
       const ss = String(date.getSeconds()).padStart(2, "0");
       const formattedDate = `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
 
-      const sheetName = item.sheet_name || "Hoja1";
       const rowNum = item.row_number;
       const verifiedBy = item.verified_by || "Operador";
+      const observacionVal =
+        typeof item.observacion === "string" ? item.observacion.trim() : "";
 
-      return {
-        range: `${sheetName}!H${rowNum}:J${rowNum}`,
-        values: [[true, formattedDate, verifiedBy]],
-      };
-    });
+      if (layout.colCheckbox !== null) {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(layout.colCheckbox)}${rowNum}`,
+          ),
+          values: [[true]],
+        });
+      }
 
-    // 4. Actualizar columnas H (checkbox), I (fecha), J (usuario) utilizando batchUpdate
+      if (layout.colFecha !== null) {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(layout.colFecha)}${rowNum}`,
+          ),
+          values: [[formattedDate]],
+        });
+      }
+
+      updateRanges.push({
+        range: formatSheetRange(
+          sheetName,
+          `${columnIndexToLetter(usuarioColIndex)}${rowNum}`,
+        ),
+        values: [[verifiedBy]],
+      });
+
+      // Escribir Observaciones únicamente si tiene valor; si es null/vacío no tocar la celda
+      if (layout.colObservaciones !== null && observacionVal !== "") {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(layout.colObservaciones)}${rowNum}`,
+          ),
+          values: [[observacionVal]],
+        });
+      }
+
+      if (item.id) {
+        syncedRecordIds.push(item.id);
+      }
+      syncedCount++;
+    }
+
+    if (updateRanges.length === 0) {
+      return new Response(
+        JSON.stringify({
+          message: "No se generaron rangos de actualización válidos.",
+          spreadsheet_id,
+          count: 0,
+          synced_ids: [],
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    // 5. Ejecutar batchUpdate en Google Sheets
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values:batchUpdate`;
 
     const res = await fetch(url, {
@@ -337,8 +472,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 5. Actualizar last_sync = NOW() en Supabase para las filas inyectadas a Google Sheets
-    const syncedRecordIds = validRecords.map((r) => r.id).filter(Boolean);
+    // 6. Actualizar last_sync = NOW() en Supabase únicamente para los IDs confirmados
     if (syncedRecordIds.length > 0) {
       try {
         const supabaseClient = createClient(
@@ -354,15 +488,19 @@ serve(async (req: Request) => {
           })
           .in("id", syncedRecordIds);
       } catch (dbErr: any) {
-        console.warn("Aviso actualizando last_sync en Supabase:", dbErr.message);
+        console.warn(
+          "Aviso actualizando last_sync en Supabase:",
+          dbErr.message,
+        );
       }
     }
 
     return new Response(
       JSON.stringify({
-        message: `Sincronización con Google Sheets exitosa. ${updateRanges.length} registros inyectados.`,
+        message: `Sincronización con Google Sheets exitosa. ${syncedCount} registros inyectados.`,
         spreadsheet_id,
-        count: updateRanges.length,
+        count: syncedCount,
+        synced_ids: syncedRecordIds,
         updatedCells:
           result.totalUpdatedCells || result.responses?.[0]?.updatedCells,
       }),

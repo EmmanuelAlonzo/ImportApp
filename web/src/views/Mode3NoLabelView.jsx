@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabase';
 import ReconciliationModal from './ReconciliationModal';
+import ObservationSelector from '../components/ObservationSelector';
 import {
   Tag,
   Scale,
@@ -18,6 +19,7 @@ import {
 
 export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess }) {
   const [pesoPatio, setPesoPatio] = useState('');
+  const [observacion, setObservacion] = useState(null);
   const [lastGenerated, setLastGenerated] = useState(null);
   const [recentPending, setRecentPending] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -60,6 +62,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
     setLastGenerated(null);
     setError('');
     setPesoPatio('');
+    setObservacion(null);
     fetchRecentPending();
   }, [selectedDiam]);
 
@@ -107,6 +110,8 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
         ? parseFloat(pesoPatio)
         : null;
 
+      const cleanObs = observacion && String(observacion).trim() !== '' ? observacion : null;
+
       const { data, error: rpcError } = await supabase.rpc('generar_codigo_temporal_bobina', {
         p_sheet_name: selectedDiam,
         p_operator_id: operatorName,
@@ -120,16 +125,33 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
       }
 
       // Supabase devuelve el objeto generado (o array con 1 elemento si cambiara el tipo)
-      const newRoll = Array.isArray(data) ? data[0] : data;
+      let newRoll = Array.isArray(data) ? data[0] : data;
 
       if (!newRoll || !newRoll.codigo_temporal) {
         setError('No se recibió la confirmación del código desde el servidor.');
         return;
       }
 
+      // Guardar observación inmediatamente sobre el registro recién creado cuando no sea null
+      if (cleanObs !== null && newRoll.id) {
+        const { data: updatedRoll, error: obsError } = await supabase
+          .from('rollos_sin_etiqueta')
+          .update({ observacion: cleanObs })
+          .eq('id', newRoll.id)
+          .select()
+          .single();
+
+        if (obsError) {
+          console.warn('Aviso guardando observación en rollos_sin_etiqueta:', obsError.message);
+        } else if (updatedRoll) {
+          newRoll = updatedRoll;
+        }
+      }
+
       // Guardar el registro retornado
       setLastGenerated(newRoll);
       setPesoPatio('');
+      setObservacion(null);
 
       // Vibración háptica en dispositivos compatibles
       if (navigator.vibrate) {
@@ -159,6 +181,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
     setLastGenerated(null);
     setError('');
     setPesoPatio('');
+    setObservacion(null);
     setTimeout(() => {
       pesoInputRef.current?.focus();
     }, 100);
@@ -208,6 +231,12 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
                 {lastGenerated.created_by || 'Operador'}
               </span>
             </div>
+            {lastGenerated.observacion && (
+              <div className="bg-amber-950/60 border border-amber-500/40 rounded-xl p-3 col-span-2 sm:col-span-3">
+                <span className="text-[10px] font-bold text-amber-400 uppercase block">Observación</span>
+                <span className="text-sm font-black text-amber-200">{lastGenerated.observacion}</span>
+              </div>
+            )}
           </div>
 
           {/* BOTÓN REGISTRAR SIGUIENTE ROLLO */}
@@ -215,7 +244,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
             <button
               type="button"
               onClick={handleResetForNext}
-              className="w-full sm:w-auto px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm uppercase tracking-wider rounded-2xl shadow-xl shadow-amber-500/20 transition active:scale-95 cursor-pointer flex items-center justify-center space-x-2 mx-auto"
+              className="w-full sm:w-auto px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm uppercase tracking-wider rounded-2xl shadow-xl shadow-amber-500/20 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer flex items-center justify-center space-x-2 mx-auto"
             >
               <RotateCcw className="w-5 h-5" />
               <span>REGISTRAR SIGUIENTE ROLLO</span>
@@ -252,8 +281,14 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
                   step="any"
                   value={pesoPatio}
                   onChange={(e) => setPesoPatio(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && pesoPatio) {
+                      e.preventDefault();
+                      setPesoPatio('');
+                    }
+                  }}
                   placeholder="Ej. 1850.5 (dejar vacío si no se pesó aún)"
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-3.5 pl-11 font-bold text-sm focus:border-amber-400 focus:outline-none transition"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-600 p-3.5 pl-11 font-bold text-sm focus:border-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 transition"
                   disabled={loading}
                 />
                 <Scale className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
@@ -263,11 +298,17 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
               </p>
             </div>
 
+            <ObservationSelector
+              value={observacion}
+              onChange={setObservacion}
+              disabled={loading}
+            />
+
             {/* BOTÓN PRINCIPAL */}
             <button
               type="submit"
               disabled={loading || !selectedDiam}
-              className="w-full py-4 px-6 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-widest rounded-xl shadow-lg shadow-amber-500/20 transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99]"
+              className="w-full py-4 px-6 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-widest rounded-xl shadow-lg shadow-amber-500/20 transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             >
               {loading ? (
                 <>
@@ -306,7 +347,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
             <button
               type="button"
               onClick={() => setIsReconcileOpen(true)}
-              className="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-md shadow-amber-500/10 transition active:scale-95 flex items-center space-x-1.5 cursor-pointer"
+              className="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-md shadow-amber-500/10 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 flex items-center space-x-1.5 cursor-pointer"
             >
               <Scale className="w-3.5 h-3.5 text-slate-950" />
               <span>⚖️ CONCILIAR Y ASIGNAR ETIQUETAS</span>
@@ -327,7 +368,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
             No hay rollos sin etiqueta pendientes para este calibre.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto max-h-96 overflow-y-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400">
@@ -342,9 +383,16 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
                 {recentPending.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-850/50 transition">
                     <td className="py-3 px-3">
-                      <span className="font-mono font-black text-amber-300 text-sm bg-amber-950/40 px-2 py-0.5 rounded border border-amber-500/30">
-                        {item.codigo_temporal}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="font-mono font-black text-amber-300 text-sm bg-amber-950/40 px-2 py-0.5 rounded border border-amber-500/30">
+                          {item.codigo_temporal}
+                        </span>
+                        {item.observacion && (
+                          <span className="text-[10px] font-bold text-amber-200 bg-amber-900/40 border border-amber-500/30 px-1.5 py-0.5 rounded">
+                            {item.observacion}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-slate-300">
                       {item.peso_patio ? (

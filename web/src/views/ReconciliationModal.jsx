@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabase';
 import { sheetSyncService } from '../services/sheetSyncService';
+import ObservationSelector from '../components/ObservationSelector';
 import {
   Scale,
   ArrowRight,
@@ -47,6 +48,18 @@ export default function ReconciliationModal({
     }
   }, [isOpen, selectedDiam]);
 
+  // Soporte de tecla Escape para cerrar el modal en PC
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, saving, onClose]);
+
   const loadData = async () => {
     setLoading(true);
     setError('');
@@ -68,7 +81,7 @@ export default function ReconciliationModal({
       // 2. Consultar bobinas de importación no verificadas y no reservadas
       const { data: coilsData, error: coilsErr } = await supabase
         .from('registros_importacion')
-        .select('id, colada, coil, lote, peso, peso_neto, sae, sku, spreadsheet_id, sheet_name, reserved_by')
+        .select('id, colada, coil, lote, peso, peso_neto, sae, sku, spreadsheet_id, sheet_name, row_number, reserved_by, observacion')
         .eq('sheet_name', selectedDiam)
         .eq('is_verified', false)
         .is('reserved_by', null)
@@ -164,7 +177,8 @@ export default function ReconciliationModal({
     noLabelList.forEach((rollo) => {
       result.push({
         rollo,
-        matchedCoilId: matchesMap.get(rollo.id) || null
+        matchedCoilId: matchesMap.get(rollo.id) || null,
+        observacion: rollo.observacion || null,
       });
     });
 
@@ -189,6 +203,14 @@ export default function ReconciliationModal({
     });
   };
 
+  const handleObservacionChange = (rolloId, newObs) => {
+    setMatches((prev) =>
+      prev.map((item) =>
+        item.rollo.id === rolloId ? { ...item, observacion: newObs || null } : item
+      )
+    );
+  };
+
   // Acción: Confirmar Reetiquetado Masivo
   const handleConfirmReconciliation = async () => {
     const validMatches = matches.filter((m) => m.matchedCoilId);
@@ -211,6 +233,8 @@ export default function ReconciliationModal({
         const targetCoil = availableCoils.find((c) => c.id === item.matchedCoilId);
         if (!targetCoil) continue;
 
+        const cleanObs = item.observacion && String(item.observacion).trim() !== '' ? item.observacion : null;
+
         // 1. Actualizar registros_importacion
         const updateImportPayload = {
           is_verified: true,
@@ -218,6 +242,7 @@ export default function ReconciliationModal({
           verified_by: operatorName,
           verified_at: nowIso,
           verification_mode: 'Conciliación Rezagos',
+          observacion: cleanObs,
           updated_at: nowIso,
           reserved_by: null,
           reserved_at: null
@@ -239,7 +264,8 @@ export default function ReconciliationModal({
             status: 'conciliado',
             matched_registro_id: item.matchedCoilId,
             matched_by: operatorName,
-            matched_at: nowIso
+            matched_at: nowIso,
+            observacion: cleanObs
           })
           .eq('id', item.rollo.id);
 
@@ -251,6 +277,7 @@ export default function ReconciliationModal({
         const verifiedRecord = {
           ...targetCoil,
           ...updateImportPayload,
+          row_number: targetCoil.row_number,
           sheet_name: targetCoil.sheet_name || selectedDiam
         };
         sheetSyncService.addToQueue(verifiedRecord);
@@ -311,7 +338,8 @@ export default function ReconciliationModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition cursor-pointer"
+            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
+            title="Cerrar (Esc)"
           >
             <X className="w-5 h-5" />
           </button>
@@ -343,7 +371,7 @@ export default function ReconciliationModal({
         )}
 
         {/* Body Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center space-y-3 text-slate-400">
               <Loader2 className="w-8 h-8 animate-spin text-amber-400" />
@@ -375,6 +403,7 @@ export default function ReconciliationModal({
                       <th className="py-3 px-2 text-center">➜</th>
                       <th className="py-3 px-3">Rollo Manifiesto (Colada / Coil)</th>
                       <th className="py-3 px-3">Peso Teórico</th>
+                      <th className="py-3 px-3">Observación</th>
                       <th className="py-3 px-3 text-right">Diferencia de Peso</th>
                     </tr>
                   </thead>
@@ -436,7 +465,7 @@ export default function ReconciliationModal({
                               value={item.matchedCoilId || ''}
                               onChange={(e) => handleCoilChange(item.rollo.id, e.target.value)}
                               disabled={saving}
-                              className={`w-full bg-slate-900 text-white rounded-xl border p-2 text-xs font-bold focus:outline-none transition cursor-pointer ${
+                              className={`w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl border p-2 text-xs font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition cursor-pointer ${
                                 item.matchedCoilId
                                   ? 'border-emerald-500/50 focus:border-emerald-400'
                                   : 'border-amber-500/50 focus:border-amber-400 text-amber-300'
@@ -468,6 +497,16 @@ export default function ReconciliationModal({
                             )}
                           </td>
 
+                          {/* Observación editable / precargada */}
+                          <td className="py-2.5 px-3 min-w-[230px]">
+                            <ObservationSelector
+                              compact
+                              value={item.observacion}
+                              onChange={(val) => handleObservacionChange(item.rollo.id, val)}
+                              disabled={saving}
+                            />
+                          </td>
+
                           {/* Diferencia de Peso */}
                           <td className={`py-3 px-3 text-right font-mono text-[11px] ${diffColor}`}>
                             {diffText}
@@ -495,7 +534,7 @@ export default function ReconciliationModal({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="flex-1 sm:flex-none px-5 py-3 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+              className="flex-1 sm:flex-none px-5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
             >
               Cancelar
             </button>
@@ -504,7 +543,7 @@ export default function ReconciliationModal({
               type="button"
               onClick={handleConfirmReconciliation}
               disabled={saving || validMatchesCount === 0}
-              className="flex-1 sm:flex-none px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-emerald-500/20 transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
+              className="flex-1 sm:flex-none px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-emerald-500/20 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
             >
               {saving ? (
                 <>

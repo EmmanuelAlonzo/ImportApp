@@ -112,11 +112,19 @@ export const sheetSyncService = {
     const enrichedRecord = {
       ...record,
       spreadsheet_id: record.spreadsheet_id || activeSpreadsheetId,
-      codigo_temporal_origen: record.codigo_temporal_origen || null
+      codigo_temporal_origen: record.codigo_temporal_origen || null,
+      observacion: record.observacion || null
     };
 
-    // Añadir a la cola local en memoria y persistir en localStorage
-    queue.push(enrichedRecord);
+    // Si el mismo ID ya estaba en cola (ej. actualización de observación), reemplazarlo para no duplicar
+    const existingIdx = enrichedRecord.id
+      ? queue.findIndex((item) => item.id === enrichedRecord.id)
+      : -1;
+    if (existingIdx >= 0) {
+      queue[existingIdx] = enrichedRecord;
+    } else {
+      queue.push(enrichedRecord);
+    }
     saveQueue();
     
     notifyListeners('added', { 
@@ -165,7 +173,7 @@ export const sheetSyncService = {
 
     try {
       // 1. Invocar automáticamente la Edge Function write-verification con { sync_all_pending: true }
-      // Asegurando el reenvío de codigo_temporal_origen para la trazabilidad de reetiquetado
+      // Asegurando el reenvío de codigo_temporal_origen y observacion
       const { data, error } = await supabase.functions.invoke('write-verification', {
         body: { 
           sync_all_pending: true,
@@ -175,9 +183,11 @@ export const sheetSyncService = {
             coil: item.coil,
             sheet_name: item.sheet_name,
             row_number: item.row_number,
+            spreadsheet_id: item.spreadsheet_id || null,
             is_verified: item.is_verified,
             verified_by: item.verified_by,
             verified_at: item.verified_at,
+            observacion: item.observacion || null,
             codigo_temporal_origen: item.codigo_temporal_origen || null
           }))
         }
@@ -194,33 +204,40 @@ export const sheetSyncService = {
         throw new Error(errMsg);
       }
 
-      // 2. Actualizar en Supabase last_sync = NOW() para todas las filas verificadas pendientes
+      // 2. Actualizar last_sync = NOW() ÚNICAMENTE para los IDs confirmados por write-verification
+      const confirmedIds = Array.isArray(data?.synced_ids)
+        ? data.synced_ids.filter(Boolean)
+        : [];
       const nowIso = new Date().toISOString();
-      try {
-        await supabase
-          .from('registros_importacion')
-          .update({
-            last_sync: nowIso,
-            updated_at: nowIso
-          })
-          .eq('is_verified', true)
-          .is('last_sync', null);
-      } catch (dbErr) {
-        console.warn('Aviso no crítico al actualizar last_sync en Supabase tras sync a Drive:', dbErr);
+
+      if (confirmedIds.length > 0) {
+        try {
+          await supabase
+            .from('registros_importacion')
+            .update({
+              last_sync: nowIso,
+              updated_at: nowIso
+            })
+            .in('id', confirmedIds);
+        } catch (dbErr) {
+          console.warn('Aviso no crítico al actualizar last_sync en Supabase tras sync a Drive:', dbErr);
+        }
       }
 
-      // 3. Limpiar cola local sincronizada
-      const syncedIds = queue.map((item) => item.id);
-      queue = [];
-      saveQueue();
+      // 3. Remover de la cola local únicamente los registros confirmados
+      const confirmedSet = new Set(confirmedIds);
+      if (confirmedIds.length > 0) {
+        queue = queue.filter((item) => !item.id || !confirmedSet.has(item.id));
+        saveQueue();
+      }
 
       notifyListeners('synced', { 
-        syncedIds,
-        queueLength: 0,
-        count: data?.count || 0
+        syncedIds: confirmedIds,
+        queueLength: queue.length,
+        count: data?.count ?? confirmedIds.length
       });
 
-      return { success: true, count: data?.count || 0 };
+      return { success: true, count: data?.count ?? confirmedIds.length, syncedIds: confirmedIds };
     } catch (e) {
       console.warn('Aviso en sincronización automática centralizada hacia Drive:', e.message);
       return { success: false, error: e.message };

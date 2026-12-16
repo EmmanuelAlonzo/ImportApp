@@ -2,6 +2,13 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { decode as decodeBase64 } from "https://deno.land/std@0.168.0/encoding/base64.ts";
 import * as jose from "https://deno.land/x/jose@v4.14.4/index.ts";
+import {
+  columnIndexToLetter,
+  formatSheetRange,
+  getCellText,
+  parsePesoValue,
+  parseSheetLayout,
+} from "../_shared/sheetParser.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -555,41 +562,77 @@ serve(async (req) => {
         : activeSheets.map((s: any) => s.name);
     let totalImported = 0;
 
-    // 3. Importar pestañas de producción
+    // 3. Importar pestañas de producción detectando dinámicamente fila de encabezados y columnas
     for (const sheetName of dataSheets) {
-      const range = `${sheetName}!A2:G`;
-      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-      const sheetsRes = await fetch(url, {
+      const previewRange = formatSheetRange(sheetName, "A1:O35");
+      const previewUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(previewRange)}`;
+      const previewRes = await fetch(previewUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const previewData = await previewRes.json();
+
+      if (previewData.error) {
+        console.warn(`Error leyendo vista previa de ${sheetName}:`, previewData.error);
+        continue;
+      }
+
+      if (!previewData.values?.length) continue;
+
+      const layout = parseSheetLayout(previewData.values);
+      if (!layout) {
+        console.log(
+          `[import-sheet] Hoja '${sheetName}' omitida: no se detectaron >= 4 columnas núcleo en A1:O35.`,
+        );
+        continue;
+      }
+
+      const endColLetter = columnIndexToLetter(layout.maxCoreCol);
+      const dataRange = formatSheetRange(
+        sheetName,
+        `A${layout.dataStartRow}:${endColLetter}`,
+      );
+      const dataUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(dataRange)}`;
+      const sheetsRes = await fetch(dataUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const sheetsData = await sheetsRes.json();
 
+      if (sheetsData.error) {
+        console.warn(`Error leyendo datos de ${sheetName}:`, sheetsData.error);
+        continue;
+      }
+
       if (!sheetsData.values?.length) continue;
 
+      const nowIso = new Date().toISOString();
       const records = sheetsData.values
-        .map((row: string[], index: number) => ({
+        .map((row: any[], index: number) => ({
           spreadsheet_id: spreadsheetId,
           sheet_name: sheetName,
-          row_number: index + 2,
-          lote: row[0] || null,
-          sku: row[1] || null,
-          coil: row[2] || null,
-          sae: row[3] || null,
-          peso: row[4] ? parseFloat(row[4].replace(/,/g, "")) : null,
-          colada: row[5] || null,
-          diametro: row[6] || null,
-          is_verified: false,
-          verified_at: null,
-          verified_by: null,
-          updated_at: new Date().toISOString(),
+          row_number: layout.dataStartRow + index,
+          lote: getCellText(row, layout.coreCols.lote),
+          sku: getCellText(row, layout.coreCols.sku),
+          coil: getCellText(row, layout.coreCols.coil),
+          sae: getCellText(row, layout.coreCols.sae),
+          peso: parsePesoValue(getCellText(row, layout.coreCols.peso)),
+          colada: getCellText(row, layout.coreCols.colada),
+          diametro: getCellText(row, layout.coreCols.diametro),
+          updated_at: nowIso,
         }))
         .filter((r: any) => r.lote && r.lote.trim() !== "");
 
       if (records.length > 0) {
         const { error } = await supabase
           .from("registros_importacion")
-          .upsert(records);
-        if (error) console.error("Upsert Error:", error);
+          .upsert(records, {
+            onConflict: "spreadsheet_id,sheet_name,row_number",
+          });
+        if (error) {
+          console.error("Upsert Error:", error);
+          throw new Error(
+            `Error al guardar registros de '${sheetName}': ${error.message}`,
+          );
+        }
         totalImported += records.length;
       }
     }

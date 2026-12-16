@@ -43,6 +43,63 @@ const withTimeout = (promise, ms = 2000) => {
     ]);
 };
 
+const STALE_RESERVATION_MS = 3 * 60 * 1000;
+
+export const releaseStaleReservations = async () => {
+    try {
+        const cutoff = new Date(Date.now() - STALE_RESERVATION_MS).toISOString();
+        await supabase
+            .from('registros_importacion')
+            .update({ reserved_by: null, reserved_at: null })
+            .lt('reserved_at', cutoff)
+            .or('is_verified.is.null,is_verified.eq.false')
+            .not('reserved_by', 'is', null);
+    } catch (e) {
+        console.warn('Error liberando reservas expiradas:', e);
+    }
+};
+
+const releaseSessionAndCoilsKeepalive = (userId, opId) => {
+    const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL;
+    const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
+    if (!supabaseUrl || !supabaseAnonKey) return;
+
+    const headers = {
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal'
+    };
+
+    if (opId) {
+        try {
+            fetch(
+                `${supabaseUrl}/rest/v1/registros_importacion?reserved_by=eq.${encodeURIComponent(String(opId))}&or=(is_verified.is.null,is_verified.eq.false)`,
+                {
+                    method: 'PATCH',
+                    keepalive: true,
+                    headers,
+                    body: JSON.stringify({ reserved_by: null, reserved_at: null })
+                }
+            ).catch(() => {});
+        } catch (e) {}
+    }
+
+    if (userId) {
+        try {
+            fetch(
+                `${supabaseUrl}/rest/v1/usuarios_app?id=eq.${encodeURIComponent(String(userId))}`,
+                {
+                    method: 'PATCH',
+                    keepalive: true,
+                    headers,
+                    body: JSON.stringify({ session_token: null, current_device_id: null })
+                }
+            ).catch(() => {});
+        } catch (e) {}
+    }
+};
+
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -92,6 +149,7 @@ export const AuthProvider = ({ children }) => {
 
     const login = async (selectedUserId, pinCode) => {
         try {
+            await releaseStaleReservations();
             const { data, error } = await supabase
                 .from('usuarios_app')
                 .select('*')
@@ -131,11 +189,14 @@ export const AuthProvider = ({ children }) => {
             }
 
             // 2. Control de Reseteo de PIN obligatorio (o PIN temporal '0000')
-            if (data.requires_pin_reset === true || data.pin === '0000') {
+            const requiresReset = data.requires_pin_reset === true || data.pin === '0000';
+            const { pin: _omittedPin, ...safeUser } = data;
+
+            if (requiresReset) {
                 return {
                     success: false,
                     requiresPinReset: true,
-                    user: data
+                    user: safeUser
                 };
             }
 
@@ -151,21 +212,21 @@ export const AuthProvider = ({ children }) => {
                         session_token: newToken,
                         current_device_id: localDeviceId
                     })
-                    .eq('id', data.id);
+                    .eq('id', safeUser.id);
             } catch (tokenErr) {
                 console.warn('Advertencia al registrar session_token / current_device_id en Supabase:', tokenErr);
                 try {
-                    await supabase.from('usuarios_app').update({ session_token: newToken }).eq('id', data.id);
+                    await supabase.from('usuarios_app').update({ session_token: newToken }).eq('id', safeUser.id);
                 } catch (e) {}
             }
 
-            data.session_token = newToken;
-            data.current_device_id = localDeviceId;
+            safeUser.session_token = newToken;
+            safeUser.current_device_id = localDeviceId;
             sessionStorage.setItem('session_token', newToken);
-            sessionStorage.setItem('@user_session', JSON.stringify(data));
-            sessionStorage.setItem('usuario_activo', JSON.stringify(data));
-            setUser(data);
-            return { success: true, user: data };
+            sessionStorage.setItem('@user_session', JSON.stringify(safeUser));
+            sessionStorage.setItem('usuario_activo', JSON.stringify(safeUser));
+            setUser(safeUser);
+            return { success: true, user: safeUser };
         } catch (e) {
             return { success: false, error: e.message };
         }
@@ -212,7 +273,7 @@ export const AuthProvider = ({ children }) => {
                 console.warn('Fallback release_operator_coils falló:', releaseErr);
             }
 
-            // 2. Obtener datos actualizados del usuario
+            // 2. Obtener datos actualizados del usuario (sin exponer PIN)
             const { data: updatedUser, error: userError } = await supabase
                 .from('usuarios_app')
                 .select('*')
@@ -223,23 +284,26 @@ export const AuthProvider = ({ children }) => {
                 throw new Error('No se pudo recuperar los datos del usuario tras forzar la sesión.');
             }
 
+            const requiresReset = updatedUser.requires_pin_reset === true || updatedUser.pin === '0000';
+            const { pin: _omittedPin, ...safeUpdatedUser } = updatedUser;
+
             sessionStorage.setItem('session_token', newToken);
-            updatedUser.session_token = newToken;
-            updatedUser.current_device_id = localDeviceId;
+            safeUpdatedUser.session_token = newToken;
+            safeUpdatedUser.current_device_id = localDeviceId;
 
             // 3. Verificar si requiere cambio de PIN
-            if (updatedUser.requires_pin_reset === true || updatedUser.pin === '0000') {
+            if (requiresReset) {
                 return {
                     success: false,
                     requiresPinReset: true,
-                    user: updatedUser
+                    user: safeUpdatedUser
                 };
             }
 
-            sessionStorage.setItem('@user_session', JSON.stringify(updatedUser));
-            sessionStorage.setItem('usuario_activo', JSON.stringify(updatedUser));
-            setUser(updatedUser);
-            return { success: true, user: updatedUser };
+            sessionStorage.setItem('@user_session', JSON.stringify(safeUpdatedUser));
+            sessionStorage.setItem('usuario_activo', JSON.stringify(safeUpdatedUser));
+            setUser(safeUpdatedUser);
+            return { success: true, user: safeUpdatedUser };
         } catch (e) {
             return { success: false, error: e.message };
         }
@@ -269,13 +333,14 @@ export const AuthProvider = ({ children }) => {
                 console.warn('Error actualizando session_token tras cambio de PIN:', e);
             }
 
-            userData.session_token = token;
-            userData.current_device_id = localDeviceId;
-            userData.requires_pin_reset = false;
-            sessionStorage.setItem('@user_session', JSON.stringify(userData));
-            sessionStorage.setItem('usuario_activo', JSON.stringify(userData));
-            setUser(userData);
-            return { success: true, user: userData };
+            const { pin: _omittedPin, ...safeUserData } = userData || {};
+            safeUserData.session_token = token;
+            safeUserData.current_device_id = localDeviceId;
+            safeUserData.requires_pin_reset = false;
+            sessionStorage.setItem('@user_session', JSON.stringify(safeUserData));
+            sessionStorage.setItem('usuario_activo', JSON.stringify(safeUserData));
+            setUser(safeUserData);
+            return { success: true, user: safeUserData };
         } catch (e) {
             return { success: false, error: e.message };
         }
@@ -355,6 +420,20 @@ export const AuthProvider = ({ children }) => {
     };
 
     const operatorId = getOperatorId(user);
+
+    // Liberar sesión y rollos apartados automáticamente al cerrar pestaña o navegador
+    useEffect(() => {
+        if (!user?.id) return;
+        const handleUnload = () => {
+            releaseSessionAndCoilsKeepalive(user.id, operatorId);
+        };
+        window.addEventListener('pagehide', handleUnload);
+        window.addEventListener('beforeunload', handleUnload);
+        return () => {
+            window.removeEventListener('pagehide', handleUnload);
+            window.removeEventListener('beforeunload', handleUnload);
+        };
+    }, [user?.id, operatorId]);
 
     return (
         <AuthContext.Provider value={{

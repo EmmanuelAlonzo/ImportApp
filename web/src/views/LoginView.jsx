@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../services/supabase';
 import Keypad from '../components/Keypad';
@@ -12,6 +12,8 @@ export default function LoginView() {
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
+  const [activeKey, setActiveKey] = useState(null);
+  const keyFeedbackTimerRef = useRef(null);
 
   // Estados para control de sesión única
   const [sessionConflictUser, setSessionConflictUser] = useState(null);
@@ -27,14 +29,106 @@ export default function LoginView() {
 
   useEffect(() => {
     fetchUsers();
+    return () => {
+      if (keyFeedbackTimerRef.current) {
+        clearTimeout(keyFeedbackTimerRef.current);
+      }
+    };
   }, []);
+
+  const flashKeypadKey = (keySymbol) => {
+    setActiveKey(keySymbol);
+    if (keyFeedbackTimerRef.current) {
+      clearTimeout(keyFeedbackTimerRef.current);
+    }
+    keyFeedbackTimerRef.current = setTimeout(() => {
+      setActiveKey(null);
+    }, 140);
+  };
+
+  // Puente directo de teclado físico (0-9 / Numpad, Backspace, Enter, Escape) hacia el Keypad virtual
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (showPinResetModal) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (pinResetError) {
+            setPinResetError('');
+          } else if (!savingPin) {
+            setShowPinResetModal(false);
+            setPendingResetUser(null);
+            setNewPin('');
+            setConfirmPin('');
+          }
+        }
+        return;
+      }
+
+      if (loading || verifying || forcingOverride) return;
+
+      // Dígitos 0-9 (teclado superior o Numpad con NumLock)
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        flashKeypadKey(e.key);
+        handleDigitPress(e.key);
+        return;
+      }
+
+      // Backspace -> borrar último dígito en Keypad
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        flashKeypadKey('⌫');
+        handleDelete();
+        return;
+      }
+
+      // Escape -> limpiar PIN, error o conflicto de sesión
+      if (e.key === 'Escape') {
+        if (error || sessionConflictUser || pin) {
+          e.preventDefault();
+          flashKeypadKey('C');
+          handleClear();
+        }
+        return;
+      }
+
+      // Enter -> enviar login si hay 4 dígitos (sin interferir con botones enfocados vía Tab)
+      if (e.key === 'Enter') {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'BUTTON') return;
+        if (pin.length === 4) {
+          e.preventDefault();
+          submitLogin(selectedUser, pin);
+        } else if (activeTag !== 'SELECT' && pin.length > 0) {
+          e.preventDefault();
+          setError('Ingresa el PIN de 4 dígitos.');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showPinResetModal,
+    pinResetError,
+    savingPin,
+    loading,
+    verifying,
+    forcingOverride,
+    error,
+    sessionConflictUser,
+    pin,
+    selectedUser
+  ]);
 
   const fetchUsers = async () => {
     try {
       setLoading(true);
       const { data, error } = await supabase
         .from('usuarios_app')
-        .select('*')
+        .select('id, nombre, rol, activo')
         .order('nombre', { ascending: true });
 
       if (error) throw error;
@@ -72,6 +166,16 @@ export default function LoginView() {
     setPin(pin.slice(0, -1));
     setError('');
     setSessionConflictUser(null);
+  };
+
+  const handleLoginSubmit = (e) => {
+    if (e) e.preventDefault();
+    if (verifying || forcingOverride) return;
+    if (pin.length !== 4) {
+      setError('Ingresa el PIN de 4 dígitos para continuar.');
+      return;
+    }
+    submitLogin(selectedUser, pin);
   };
 
   const submitLogin = async (userId, pinValue) => {
@@ -175,10 +279,9 @@ export default function LoginView() {
         throw updateError;
       }
 
-      // Completar login con la sesión actualizada
+      // Completar login con la sesión actualizada (sin almacenar PIN en estado)
       const loginRes = await completeLoginAfterPinReset({
         ...pendingResetUser,
-        pin: newPin.trim(),
         requires_pin_reset: false
       });
 
@@ -198,8 +301,8 @@ export default function LoginView() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center items-center bg-slate-900 text-slate-100 p-6 select-none">
-      <div className="w-full max-w-md bg-slate-800 rounded-3xl border border-slate-700 shadow-2xl overflow-hidden">
+    <div className="min-h-screen flex flex-col justify-center items-center bg-slate-900 text-slate-100 p-6 overflow-y-auto">
+      <div className="w-full max-w-md bg-slate-800 rounded-3xl border border-slate-700 shadow-2xl overflow-hidden my-auto">
         {/* Top Header Card */}
         <div className="bg-slate-950 p-6 border-b border-slate-800 text-center">
           <div className="w-14 h-14 bg-slate-900 border border-slate-700 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
@@ -233,7 +336,7 @@ export default function LoginView() {
                 type="button"
                 onClick={handleForceOverride}
                 disabled={forcingOverride}
-                className="w-full py-3 px-4 bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                className="w-full py-3 px-4 bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-800 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
               >
                 {forcingOverride ? (
                   <>
@@ -256,12 +359,19 @@ export default function LoginView() {
               <p className="text-xs text-slate-400 font-black tracking-wider uppercase">Cargando catálogo...</p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <form onSubmit={handleLoginSubmit} className="space-y-6">
               {/* Dropdown Operario */}
               <div className="space-y-2">
-                <label className="block text-[10px] font-black text-slate-400 tracking-wider">SELECCIÓN DE OPERARIO</label>
+                <label
+                  htmlFor="login-operator-select"
+                  className="block text-[10px] font-black text-slate-400 tracking-wider"
+                >
+                  SELECCIÓN DE OPERARIO
+                </label>
                 <div className="relative">
                   <select
+                    id="login-operator-select"
+                    autoFocus
                     value={selectedUser}
                     onChange={(e) => {
                       setSelectedUser(e.target.value);
@@ -269,7 +379,7 @@ export default function LoginView() {
                       setError('');
                       setSessionConflictUser(null);
                     }}
-                    className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-4 pl-12 font-bold focus:border-red-500 focus:outline-none appearance-none cursor-pointer"
+                    className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-4 pl-12 font-bold focus:border-red-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400 appearance-none cursor-pointer transition"
                     disabled={verifying || forcingOverride}
                   >
                     {users.map((u) => (
@@ -278,13 +388,15 @@ export default function LoginView() {
                       </option>
                     ))}
                   </select>
-                  <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
+                  <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 pointer-events-none" />
                 </div>
               </div>
 
               {/* PIN circles display */}
               <div className="flex flex-col items-center space-y-3 py-2">
-                <span className="text-[10px] font-black text-slate-400 tracking-wider">CÓDIGO DE IDENTIFICACIÓN</span>
+                <span className="text-[10px] font-black text-slate-400 tracking-wider">
+                  CÓDIGO DE IDENTIFICACIÓN
+                </span>
                 <div className="flex space-x-5">
                   {[0, 1, 2, 3].map((i) => (
                     <div
@@ -305,9 +417,10 @@ export default function LoginView() {
                   onDigitPress={handleDigitPress}
                   onClear={handleClear}
                   onDelete={handleDelete}
+                  activeKey={activeKey}
                 />
               </div>
-            </div>
+            </form>
           )}
         </div>
       </div>
@@ -349,7 +462,7 @@ export default function LoginView() {
                     setPinResetError('');
                   }}
                   placeholder="••••"
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-3 font-mono font-bold tracking-widest text-center focus:border-amber-400 focus:outline-none text-lg"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-3 font-mono font-bold tracking-widest text-center focus:border-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 text-lg transition"
                   autoFocus
                 />
               </div>
@@ -367,7 +480,7 @@ export default function LoginView() {
                     setPinResetError('');
                   }}
                   placeholder="••••"
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-3 font-mono font-bold tracking-widest text-center focus:border-amber-400 focus:outline-none text-lg"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-3 font-mono font-bold tracking-widest text-center focus:border-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 text-lg transition"
                 />
               </div>
 
@@ -375,7 +488,7 @@ export default function LoginView() {
                 <button
                   type="submit"
                   disabled={savingPin || newPin.length !== 4 || confirmPin.length !== 4}
-                  className="w-full py-3 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full py-3 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 flex items-center justify-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {savingPin ? (
                     <>
@@ -399,7 +512,7 @@ export default function LoginView() {
                     setPinResetError('');
                   }}
                   disabled={savingPin}
-                  className="w-full py-2.5 text-slate-400 hover:text-slate-200 text-xs font-bold transition"
+                  className="w-full py-2.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 cursor-pointer"
                 >
                   Cancelar
                 </button>
