@@ -156,22 +156,28 @@ export default function MainDashboard() {
         if (data.importacion_activa !== undefined && data.importacion_activa !== null) {
           setImportacionActiva(Boolean(data.importacion_activa));
         }
-        if (data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
-          const enabled = data.mode1_enabled === true;
-          setMode1Enabled(enabled);
-          try {
-            localStorage.setItem('mode1_enabled', enabled ? 'true' : 'false');
-          } catch {}
-          if (!enabled) {
-            setMode((prev) => {
-              if (prev === 'sequential') {
-                releaseOperatorReservations(operatorId);
-                return 'search';
-              }
-              return prev;
-            });
-          }
+      const { data: m1Data, error: m1Error } = await supabase
+        .from('app_config')
+        .select('value')
+        .eq('key', 'mode1_enabled')
+        .maybeSingle();
+
+      if (!m1Error && m1Data && m1Data.value !== undefined && m1Data.value !== null) {
+        const enabled = m1Data.value === true || m1Data.value === 'true';
+        setMode1Enabled(enabled);
+        try {
+          localStorage.setItem('mode1_enabled', enabled ? 'true' : 'false');
+        } catch {}
+        if (!enabled) {
+          setMode((prev) => {
+            if (prev === 'sequential') {
+              releaseOperatorReservations(operatorId);
+              return 'search';
+            }
+            return prev;
+          });
         }
+      }
       }
     } catch (err) {
       console.warn('Aviso al consultar app_config:', err);
@@ -287,8 +293,8 @@ export default function MainDashboard() {
           if (payload.new && payload.new.importacion_activa !== undefined) {
             setImportacionActiva(Boolean(payload.new.importacion_activa));
           }
-          if (payload.new && payload.new.mode1_enabled !== undefined) {
-            const enabled = payload.new.mode1_enabled === true;
+          if (payload.new && payload.new.key === 'mode1_enabled') {
+            const enabled = payload.new.value === true || payload.new.value === 'true';
             setMode1Enabled(enabled);
             try {
               localStorage.setItem('mode1_enabled', enabled ? 'true' : 'false');

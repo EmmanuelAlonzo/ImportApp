@@ -70,11 +70,11 @@ export default function AdminDashboardView() {
       try {
         const { data, error } = await supabase
           .from("app_config")
-          .select("mode1_enabled")
-          .eq("id", 1)
+          .select("value")
+          .eq("key", "mode1_enabled")
           .maybeSingle();
-        if (!error && data && data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
-          const enabled = data.mode1_enabled === true;
+        if (!error && data && data.value !== undefined && data.value !== null) {
+          const enabled = data.value === true || data.value === "true";
           setMode1Enabled(enabled);
           try {
             localStorage.setItem("mode1_enabled", enabled ? "true" : "false");
@@ -93,11 +93,14 @@ export default function AdminDashboardView() {
       window.dispatchEvent(new CustomEvent("mode1-toggle", { detail: nextVal }));
     } catch {}
     try {
-      const { error } = await supabase.from("app_config").upsert({
-        id: 1,
-        mode1_enabled: nextVal,
-        updated_at: new Date().toISOString(),
-      });
+      const { error } = await supabase.from("app_config").upsert(
+        {
+          key: "mode1_enabled",
+          value: nextVal ? "true" : "false",
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
       if (error) {
         console.error("Error al guardar mode1_enabled en app_config:", error);
         setErrorMsg("Error al actualizar Secuencial: " + error.message);
@@ -1072,31 +1075,7 @@ export default function AdminDashboardView() {
                     <Database className="w-4 h-4 mr-2 text-sky-400" />
                     Google Sheet Activo
                   </h3>
-                  <div className="pt-2 border-t border-slate-700/70 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-xs font-black text-slate-200 block">
-                      Secuencial
-                    </span>
-                    <span className="text-[10px] text-slate-400 block">
-                      {mode1Enabled
-                        ? "Visible para operarios en el panel de verificación"
-                        : "Oculto (desactivado por defecto)"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleToggleMode1}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-black tracking-wider transition cursor-pointer border ${
-                      mode1Enabled
-                        ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-                        : "bg-slate-800 border-slate-600 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {mode1Enabled ? "ACTIVADO" : "DESACTIVADO"}
-                  </button>
-                </div>
-
-                {settings?.active_spreadsheet_id && (
+                  {settings?.active_spreadsheet_id && (
                     <span className="text-[9px] font-mono bg-emerald-950/60 border border-emerald-500/40 text-emerald-400 px-2 py-0.5 rounded font-bold">
                       VINCULADO
                     </span>
