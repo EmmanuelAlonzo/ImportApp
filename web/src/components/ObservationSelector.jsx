@@ -67,11 +67,6 @@ export default function ObservationSelector({
           <MessageSquareWarning className="w-3.5 h-3.5 text-amber-400" />
           <span>{label}</span>
         </label>
-        {normalizedValue && (
-          <span className="text-[10px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/40 px-2 py-0.5 rounded-md">
-            {normalizedValue}
-          </span>
-        )}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {OBSERVATION_OPTIONS.map((opt) => {
