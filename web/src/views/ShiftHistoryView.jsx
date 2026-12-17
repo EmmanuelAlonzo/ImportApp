@@ -115,7 +115,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       // 2. Consultar verificaciones realizadas por el usuario en la ventana de turno
       const { data: verifData, error: verifErr } = await supabase
         .from('registros_importacion')
-        .select('id, lote, coil, colada, sae, sku, peso, peso_neto, sheet_name, row_number, is_verified, verified_by, verified_at, last_sync, verification_mode, observacion, codigo_temporal_origen')
+        .select('id, lote, coil, colada, sae, sku, peso, sheet_name, row_number, is_verified, verified_by, verified_at, last_sync, verification_mode, observacion, codigo_temporal_origen')
         .eq('is_verified', true)
         .gte('verified_at', sinceIso)
         .order('verified_at', { ascending: false })
@@ -292,6 +292,87 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       );
     });
   }, [combinedItems, typeFilter, searchQuery]);
+
+  const MAX_MODIFICATIONS = 10;
+
+  const getModCount = (item) => {
+    const dbCount = Number(item?.raw?.modification_count ?? item?.raw?.edit_count ?? 0);
+    let localCount = 0;
+    try {
+      localCount = Number(localStorage.getItem(`mod_count_${item.id}`) || 0);
+    } catch {}
+    return Math.max(Number.isFinite(dbCount) ? dbCount : 0, Number.isFinite(localCount) ? localCount : 0);
+  };
+
+  const persistModCount = async (item, nextCount) => {
+    try {
+      localStorage.setItem(`mod_count_${item.id}`, String(nextCount));
+    } catch {}
+    try {
+      await supabase
+        .from('registros_importacion')
+        .update({ modification_count: nextCount })
+        .eq('id', item.id);
+    } catch {}
+  };
+
+  const handleEditRecord = async (item) => {
+    if (item.kind !== 'VERIFICATION') return;
+    const count = getModCount(item);
+    if (count >= MAX_MODIFICATIONS) {
+      setError(`Se agotaron las ${MAX_MODIFICATIONS} oportunidades de modificación para este registro.`);
+      return;
+    }
+    const currentColada = String(item.raw?.colada || '').trim();
+    const newColada = window.prompt('Editar Colada (deja igual o ingresa nueva colada):', currentColada);
+    if (newColada === null) return;
+    const trimmed = newColada.trim();
+    if (!trimmed || trimmed === currentColada) return;
+
+    const nextCount = count + 1;
+    try {
+      const { error: updErr } = await supabase
+        .from('registros_importacion')
+        .update({ colada: trimmed })
+        .eq('id', item.id);
+      if (updErr) throw updErr;
+      await persistModCount(item, nextCount);
+      await fetchShiftData();
+    } catch (err) {
+      setError('Error al modificar registro: ' + err.message);
+    }
+  };
+
+  const handleDeleteRecord = async (item) => {
+    if (item.kind !== 'VERIFICATION') return;
+    const count = getModCount(item);
+    if (count >= MAX_MODIFICATIONS) {
+      setError(`Se agotaron las ${MAX_MODIFICATIONS} oportunidades de modificación para este registro.`);
+      return;
+    }
+    if (!window.confirm('¿Eliminar esta verificación y liberar la colada para que vuelva a estar disponible?')) {
+      return;
+    }
+    const nextCount = count + 1;
+    try {
+      const { error: delErr } = await supabase
+        .from('registros_importacion')
+        .update({
+          is_verified: false,
+          verified_by: null,
+          verified_at: null,
+          reserved_by: null,
+          reserved_at: null,
+          observacion: null,
+        })
+        .eq('id', item.id);
+      if (delErr) throw delErr;
+      await persistModCount(item, nextCount);
+      await fetchShiftData();
+    } catch (err) {
+      setError('Error al liberar registro: ' + err.message);
+    }
+  };
 
   const handleManualFlush = async () => {
     setSyncingNow(true);
@@ -579,6 +660,35 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
                             Sin conciliar
                           </span>
                         )}
+                        {item.kind === 'VERIFICATION' && (() => {
+                          const used = getModCount(item);
+                          const exhausted = used >= MAX_MODIFICATIONS;
+                          return (
+                            <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                              <span className="text-[9px] font-mono text-slate-400">
+                                {used}/{MAX_MODIFICATIONS}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={exhausted}
+                                onClick={() => handleEditRecord(item)}
+                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 disabled:opacity-40 cursor-pointer"
+                                title={exhausted ? 'Límite de 10 modificaciones alcanzado' : 'Editar colada'}
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={exhausted}
+                                onClick={() => handleDeleteRecord(item)}
+                                className="px-2 py-0.5 rounded bg-red-950/70 hover:bg-red-900/70 text-[10px] font-bold text-red-300 disabled:opacity-40 cursor-pointer"
+                                title={exhausted ? 'Límite de 10 modificaciones alcanzado' : 'Eliminar y liberar colada'}
+                              >
+                                Liberar
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}

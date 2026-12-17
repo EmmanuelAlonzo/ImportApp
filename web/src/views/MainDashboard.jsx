@@ -80,6 +80,18 @@ export default function MainDashboard() {
 
   // Panel de Avance Global (Métricas exactas)
   const [metrics, setMetrics] = useState({ total: 0, verified: 0, pending: 0, efficiency: 0 });
+  const [isOutOfShift, setIsOutOfShift] = useState(false);
+
+  const isShiftCurrentlyActive = (horaInicio, horaFin, now = new Date()) => {
+    if (!horaInicio || !horaFin) return false;
+    const [ih, im = 0] = String(horaInicio).split(':').map(Number);
+    const [fh, fm = 0] = String(horaFin).split(':').map(Number);
+    if (Number.isNaN(ih) || Number.isNaN(fh)) return false;
+    const current = now.getHours() * 60 + now.getMinutes();
+    const start = ih * 60 + im;
+    const end = fh * 60 + fm;
+    return start <= end ? current >= start && current <= end : current >= start || current <= end;
+  };
 
   // Matriz de Jerarquía de Roles
   const userRole = (user?.rol || '').toLowerCase().trim();
@@ -104,6 +116,44 @@ export default function MainDashboard() {
       setActiveView('verification');
     }
   }, [activeView, canAccessReports, canAccessAdmin]);
+
+  // Evaluar horario de turno asignado al operario
+  useEffect(() => {
+    if (!user?.id || isAdmin || isSupervisor) {
+      setIsOutOfShift(false);
+      return;
+    }
+    const checkUserShift = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('turno_usuarios')
+          .select('turno_id, turnos ( id, activo, hora_inicio, hora_fin )')
+          .eq('usuario_id', user.id);
+        if (error || !Array.isArray(data) || data.length === 0) {
+          setIsOutOfShift(false);
+          return;
+        }
+        const shifts = data.map((r) => r.turnos).filter(Boolean);
+        if (shifts.length === 0) {
+          setIsOutOfShift(false);
+          return;
+        }
+        const hasActive = shifts.some(
+          (s) => s.activo !== false && isShiftCurrentlyActive(s.hora_inicio, s.hora_fin)
+        );
+        setIsOutOfShift(!hasActive);
+        if (!hasActive) {
+          releaseOperatorReservations(operatorId);
+          if (activeView === 'verification') {
+            setActiveView('shift_history');
+          }
+        }
+      } catch {}
+    };
+    checkUserShift();
+    const timer = setInterval(checkUserShift, 60000);
+    return () => clearInterval(timer);
+  }, [user?.id, isAdmin, isSupervisor, operatorId, activeView]);
 
   // Heartbeat periódico (45s) para mantener activas las reservas propias y limpiar reservas colgadas (>3 min)
   useEffect(() => {
@@ -912,7 +962,18 @@ export default function MainDashboard() {
         )}
 
         {/* Renderizado Condicional de las Vistas */}
-        {activeView === 'verification' && (
+        {activeView === 'verification' && isOutOfShift && (
+          <div className="bg-slate-900/90 border-2 border-amber-500/50 rounded-3xl p-6 sm:p-8 text-center space-y-3 shadow-2xl my-auto">
+            <Clock className="w-10 h-10 text-amber-400 mx-auto" />
+            <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider">
+              Fuera de horario de turno
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
+              Tu grupo no se encuentra en turno activo en este momento. Solo puedes consultar el resumen general, los registros de tu turno y el visor de reetiquetado.
+            </p>
+          </div>
+        )}
+        {activeView === 'verification' && !isOutOfShift && (
           <div className="space-y-4 sm:space-y-6 flex-1 flex flex-col justify-start max-w-full">
             {/* Selector de Modos (Tabs) con liberación atómica */}
             <div className={`relative z-10 bg-slate-950 p-1 rounded-2xl border border-slate-850 grid ${mode1Enabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 sm:gap-2 shadow-inner transition-opacity ${
