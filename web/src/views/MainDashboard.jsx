@@ -186,24 +186,14 @@ export default function MainDashboard() {
   // Consultar estado global de importación y Secuencial desde app_config
   const fetchImportStatus = async () => {
     try {
-      let { data, error } = await supabase
+      const { data, error } = await supabase
         .from('app_config')
-        .select('importacion_activa, mode1_enabled')
-        .eq('id', 1)
+        .select('value')
+        .eq('key', 'importacion_activa')
         .maybeSingle();
 
-      if (error) {
-        const fallback = await supabase
-          .from('app_config')
-          .select('importacion_activa')
-          .eq('id', 1)
-          .maybeSingle();
-        data = fallback.data;
-        error = fallback.error;
-      }
-
-      if (!error && data && data.importacion_activa !== undefined && data.importacion_activa !== null) {
-        setImportacionActiva(Boolean(data.importacion_activa));
+      if (!error && data && data.value !== undefined && data.value !== null) {
+        setImportacionActiva(data.value === true || data.value === 'true');
       }
     } catch (err) {
       console.warn('Aviso al consultar importacion_activa en app_config:', err);
@@ -251,11 +241,14 @@ export default function MainDashboard() {
     try {
       const { error } = await supabase
         .from('app_config')
-        .upsert({
-          id: 1,
-          importacion_activa: nuevoEstado,
-          updated_at: new Date().toISOString()
-        });
+        .upsert(
+          {
+            key: 'importacion_activa',
+            value: nuevoEstado ? 'true' : 'false',
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'key' }
+        );
 
       if (error) {
         console.error('Error al actualizar importacion_activa en app_config:', error);

@@ -76,6 +76,11 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   const [editedColada, setEditedColada] = useState("");
   const [savingColada, setSavingColada] = useState(false);
 
+  // Coladas cruzadas (C001, C002, C003...)
+  const [crossColadas, setCrossColadas] = useState([]);
+  const [activeCrossCode, setActiveCrossCode] = useState(null);
+  const [savingCross, setSavingCross] = useState(false);
+
   // Mensajes de retroalimentación
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -197,6 +202,91 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
     };
   }, []);
 
+  const fetchCrossColadas = async () => {
+    if (!selectedDiam) {
+      setCrossColadas([]);
+      return;
+    }
+    try {
+      const { data } = await supabase
+        .from("rollos_sin_etiqueta")
+        .select("id, codigo_temporal, sheet_name, created_at")
+        .eq("sheet_name", selectedDiam)
+        .like("codigo_temporal", "C%")
+        .order("created_at", { ascending: true });
+      const grouped = new Map();
+      (data || []).forEach((row) => {
+        const code = String(row.codigo_temporal || "").trim();
+        if (!code) return;
+        if (!grouped.has(code)) {
+          grouped.set(code, { code, colada: row.sheet_name || "", count: 0 });
+        }
+        grouped.get(code).count += 1;
+      });
+      setCrossColadas(Array.from(grouped.values()));
+    } catch {}
+  };
+
+  const handleNewCrossColada = async () => {
+    const input = window.prompt("Ingresa la colada cruzada (ej. 9-12 dígitos):");
+    if (!input || !input.trim()) return;
+    const coladaVal = input.trim();
+    setSavingCross(true);
+    setError("");
+    try {
+      const { data: allC } = await supabase
+        .from("rollos_sin_etiqueta")
+        .select("codigo_temporal")
+        .like("codigo_temporal", "C%");
+      let maxNum = 0;
+      (allC || []).forEach((r) => {
+        const m = String(r.codigo_temporal || "").match(/^C(\d+)$/i);
+        if (m) maxNum = Math.max(maxNum, Number(m[1]));
+      });
+      const nextCode = `C${String(maxNum + 1).padStart(3, "0")}`;
+      const { error: insErr } = await supabase
+        .from("rollos_sin_etiqueta")
+        .insert({
+          sheet_name: selectedDiam,
+          codigo_temporal: nextCode,
+          status: "pendiente",
+          created_by: getOperatorIdentifier(),
+        });
+      if (insErr) throw insErr;
+      setActiveCrossCode({ code: nextCode, colada: coladaVal });
+      setSuccessMsg(`Colada cruzada ${nextCode} (${coladaVal}) registrada. Marca ${nextCode} en la etiqueta.`);
+      await fetchCrossColadas();
+    } catch (err) {
+      setError("Error al registrar colada cruzada: " + err.message);
+    } finally {
+      setSavingCross(false);
+    }
+  };
+
+  const handleQuickCrossRoll = async (item) => {
+    setSavingCross(true);
+    setError("");
+    try {
+      const uniqueSuffix = String(Date.now()).slice(-4);
+      const { error: insErr } = await supabase
+        .from("rollos_sin_etiqueta")
+        .insert({
+          sheet_name: selectedDiam,
+          codigo_temporal: `${item.code}-${uniqueSuffix}`,
+          status: "pendiente",
+          created_by: getOperatorIdentifier(),
+        });
+      if (insErr) throw insErr;
+      setActiveCrossCode({ code: item.code, colada: item.colada });
+      setSuccessMsg(`Rollo registrado bajo ${item.code} (${item.colada}). Marca ${item.code} en la etiqueta.`);
+      await fetchCrossColadas();
+    } catch (err) {
+      setError("Error al registrar rollo de colada cruzada: " + err.message);
+    } finally {
+      setSavingCross(false);
+    }
+  };
+
   // Limpieza y carga inicial al cambiar de calibre
   useEffect(() => {
     if (activeReservationIdRef.current) {
@@ -210,9 +300,11 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
     setEditedColada("");
     setError("");
     setSuccessMsg("");
+    setActiveCrossCode(null);
     setSelectedColada("");
 
     fetchDiameterCatalog(true);
+    fetchCrossColadas();
   }, [selectedDiam]);
 
   // Suscripción en tiempo real para mantener actualizada la lista de coladas existentes
@@ -704,6 +796,14 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
 
           <button
             type="button"
+            onClick={handleNewCrossColada}
+            disabled={savingCross || !selectedDiam}
+            className="px-3 py-2.5 bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/50 text-amber-300 rounded-xl text-xs font-black transition active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <span>+ Nueva colada cruzada</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleNextAvailable(selectedColada)}
             disabled={
               confirming || savingColada || searching || !selectedColada
@@ -719,6 +819,31 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             <span>Siguiente disponible</span>
           </button>
         </div>
+
+        {crossColadas.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[10px] font-black text-amber-400 uppercase mr-1">
+              Cruzadas:
+            </span>
+            {crossColadas.map((c) => (
+              <button
+                key={c.code}
+                type="button"
+                disabled={savingCross}
+                onClick={() => handleQuickCrossRoll(c)}
+                className="px-2.5 py-1 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 text-amber-200 text-xs font-mono font-bold transition active:scale-95 cursor-pointer"
+                title={`1 clic para registrar rollo de ${c.colada}`}
+              >
+                {c.code} · {c.colada} ({c.count})
+              </button>
+            ))}
+            {activeCrossCode && (
+              <span className="ml-auto px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-black font-mono">
+                MARCAR: {activeCrossCode.code}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Alerta de Error / Sin pendientes */}

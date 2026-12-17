@@ -24,6 +24,9 @@ export default function ExportView() {
   const [filteredRecords, setFilteredRecords] = useState([]);
   const [diameterStats, setDiameterStats] = useState([]);
   const [userRoles, setUserRoles] = useState({});
+  const [allImportRows, setAllImportRows] = useState([]);
+  const [noLabelRows, setNoLabelRows] = useState([]);
+  const [importMeta, setImportMeta] = useState({ id: 'IMPORTACIÓN ACTIVA', sheet: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -69,13 +72,33 @@ export default function ExportView() {
       }
       if (errVerified) throw errVerified;
 
-      // 2. Obtener resumen de todos los calibres (Pendientes vs Verificados)
+      // 2. Obtener resumen de todos los calibres (Pendientes vs Verificados) y SKU
       const { data: allDiamData, error: errDiam } = await supabase
         .from('registros_importacion')
-        .select('diametro, is_verified');
+        .select('id, sku, diametro, sheet_name, is_verified, peso');
 
       if (errDiam) {
         console.warn('Advertencia al consultar calibres para gráfico de avance:', errDiam);
+      }
+      setAllImportRows(Array.isArray(allDiamData) ? allDiamData : []);
+
+      // 2b. Obtener rollos sin etiqueta para bloque de trazabilidad
+      const { data: sinEtiquetaData } = await supabase
+        .from('rollos_sin_etiqueta')
+        .select('id, status, sheet_name, codigo_temporal');
+      setNoLabelRows(Array.isArray(sinEtiquetaData) ? sinEtiquetaData : []);
+
+      // 2c. Identificador de importación/barco desde app_settings
+      const { data: settingsData } = await supabase
+        .from('app_settings')
+        .select('active_spreadsheet_id, active_sheet_name')
+        .eq('id', 1)
+        .maybeSingle();
+      if (settingsData) {
+        setImportMeta({
+          id: settingsData.active_spreadsheet_id || 'IMPORTACIÓN ACTIVA',
+          sheet: settingsData.active_sheet_name || '',
+        });
       }
 
       // 3. Obtener catálogo de usuarios para roles en Distribución por Operador
@@ -404,8 +427,221 @@ export default function ExportView() {
     setEndDate('');
   };
 
+  const managementSummary = useMemo(() => {
+    const totalAlambron = allImportRows.length;
+    const bultosDescargados = allImportRows.filter((r) => r.is_verified === true).length;
+    const bultosPendientes = Math.max(0, totalAlambron - bultosDescargados);
+    const pctDescargados = totalAlambron > 0 ? Math.round((bultosDescargados / totalAlambron) * 100) : 0;
+    const pctPendientes = totalAlambron > 0 ? 100 - pctDescargados : 0;
+    const rastrasDescargadas = Math.floor(bultosDescargados / 14);
+
+    const sinDatos = noLabelRows.length;
+    const conDatos = totalAlambron;
+    const totalEtiquetas = sinDatos + conDatos;
+    const ingresadosSinEtiqueta = noLabelRows.filter((r) => r.status === 'conciliado').length;
+    const pendientesSinEtiqueta = Math.max(0, sinDatos - ingresadosSinEtiqueta);
+    const coladasCruzadasCount = noLabelRows.filter((r) =>
+      String(r.codigo_temporal || '').toUpperCase().startsWith('C')
+    ).length;
+
+    const skuMap = {};
+    allImportRows.forEach((r) => {
+      const sku = String(r.sku || 'SIN SKU').trim();
+      const diam = String(r.sheet_name || r.diametro || 'S/D').trim();
+      const key = `${sku}__${diam}`;
+      if (!skuMap[key]) {
+        skuMap[key] = { sku, diametro: diam, factura: 0, fisico: 0 };
+      }
+      skuMap[key].factura += 1;
+      if (r.is_verified === true) {
+        skuMap[key].fisico += 1;
+      }
+    });
+
+    const skuRows = Object.values(skuMap)
+      .map((row) => {
+        const diferencia = row.fisico - row.factura;
+        const estado = diferencia === 0 ? 'COMPLETO' : diferencia > 0 ? 'POSITIVO' : 'NEGATIVO';
+        return { ...row, diferencia, estado };
+      })
+      .sort((a, b) => a.diametro.localeCompare(b.diametro, undefined, { numeric: true }) || a.sku.localeCompare(b.sku));
+
+    const totalFactura = skuRows.reduce((acc, r) => acc + r.factura, 0);
+    const totalFisico = skuRows.reduce((acc, r) => acc + r.fisico, 0);
+    const totalDiferencia = totalFisico - totalFactura;
+    const hasShortages = skuRows.some((r) => r.diferencia < 0);
+
+    return {
+      totalAlambron,
+      bultosDescargados,
+      bultosPendientes,
+      pctDescargados,
+      pctPendientes,
+      rastrasDescargadas,
+      sinDatos,
+      conDatos,
+      totalEtiquetas,
+      ingresadosSinEtiqueta,
+      pendientesSinEtiqueta,
+      coladasCruzadasCount,
+      skuRows,
+      totalFactura,
+      totalFisico,
+      totalDiferencia,
+      hasShortages,
+    };
+  }, [allImportRows, noLabelRows]);
+
   return (
     <div className="space-y-6">
+      {/* 0. Seguimiento Diario a Gerencia */}
+      <div className="bg-slate-800/90 rounded-3xl border border-slate-700 p-5 shadow-xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-3">
+          <div>
+            <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wider">
+              Seguimiento Diario a Gerencia
+            </h2>
+            <p className="text-[11px] font-mono text-slate-400">
+              Importación: <span className="text-sky-400 font-bold">{importMeta.id}</span>
+              {importMeta.sheet ? ` • ${importMeta.sheet}` : ''}
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-xs font-black font-mono">
+            AVANCE: {managementSummary.pctDescargados}%
+          </span>
+        </div>
+
+        {/* Bloque ejecutivo y de descarga */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-slate-900/70 border border-slate-700/80 rounded-2xl p-3">
+            <span className="text-[10px] font-black text-slate-400 uppercase block">Rastras Descargadas</span>
+            <span className="text-xl font-black text-white font-mono">{managementSummary.rastrasDescargadas}</span>
+          </div>
+          <div className="bg-slate-900/70 border border-slate-700/80 rounded-2xl p-3">
+            <span className="text-[10px] font-black text-slate-400 uppercase block">Total Alambrón</span>
+            <span className="text-xl font-black text-white font-mono">{managementSummary.totalAlambron}</span>
+          </div>
+          <div className="bg-slate-900/70 border border-emerald-500/30 rounded-2xl p-3">
+            <span className="text-[10px] font-black text-emerald-400 uppercase block">Bultos Descargados</span>
+            <span className="text-xl font-black text-emerald-300 font-mono">
+              {managementSummary.bultosDescargados} <span className="text-xs">({managementSummary.pctDescargados}%)</span>
+            </span>
+          </div>
+          <div className="bg-slate-900/70 border border-amber-500/30 rounded-2xl p-3">
+            <span className="text-[10px] font-black text-amber-400 uppercase block">Bultos Pendientes</span>
+            <span className="text-xl font-black text-amber-300 font-mono">
+              {managementSummary.bultosPendientes} <span className="text-xs">({managementSummary.pctPendientes}%)</span>
+            </span>
+          </div>
+          <div className="bg-slate-900/70 border border-slate-700/80 rounded-2xl p-3 col-span-2 sm:col-span-1 flex flex-col justify-center">
+            <span className="text-[10px] font-black text-slate-400 uppercase block mb-1.5">Avance de Descarga</span>
+            <div className="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden">
+              <div
+                style={{ width: `${managementSummary.pctDescargados}%` }}
+                className="bg-emerald-500 h-full transition-all duration-300"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Bloque de etiquetas / trazabilidad */}
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-amber-400 uppercase block">Sin Datos</span>
+            <span className="text-lg font-black text-white font-mono">{managementSummary.sinDatos}</span>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-sky-400 uppercase block">Con Datos</span>
+            <span className="text-lg font-black text-white font-mono">{managementSummary.conDatos}</span>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-slate-400 uppercase block">Total</span>
+            <span className="text-lg font-black text-white font-mono">{managementSummary.totalEtiquetas}</span>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-emerald-400 uppercase block">Ingresados</span>
+            <span className="text-lg font-black text-emerald-300 font-mono">{managementSummary.ingresadosSinEtiqueta}</span>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-amber-400 uppercase block">Pendientes</span>
+            <span className="text-lg font-black text-amber-300 font-mono">{managementSummary.pendientesSinEtiqueta}</span>
+          </div>
+          <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-2.5">
+            <span className="text-[10px] font-black text-amber-300 uppercase block">Coladas Cruzadas (C001+)</span>
+            <span className="text-lg font-black text-amber-200 font-mono">{managementSummary.coladasCruzadasCount}</span>
+          </div>
+        </div>
+
+        {/* Tabla resumen por SKU y diámetro */}
+        <div className="overflow-x-auto rounded-2xl border border-slate-700/80">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-950 text-[10px] font-black uppercase text-slate-400">
+              <tr>
+                <th className="px-3 py-2.5">SKU</th>
+                <th className="px-3 py-2.5">Diámetro</th>
+                <th className="px-3 py-2.5 text-right">Factura</th>
+                <th className="px-3 py-2.5 text-right">Físico</th>
+                <th className="px-3 py-2.5 text-right">Diferencia</th>
+                <th className="px-3 py-2.5 text-center">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 bg-slate-900/50">
+              {managementSummary.skuRows.map((row) => (
+                <tr
+                  key={`${row.sku}_${row.diametro}`}
+                  className={row.diferencia < 0 ? 'bg-red-950/25' : ''}
+                >
+                  <td className="px-3 py-2 font-mono font-bold text-slate-200">{row.sku}</td>
+                  <td className="px-3 py-2 font-bold text-slate-300">{row.diametro}</td>
+                  <td className="px-3 py-2 text-right font-mono text-slate-300">{row.factura}</td>
+                  <td className="px-3 py-2 text-right font-mono text-white font-bold">{row.fisico}</td>
+                  <td className={`px-3 py-2 text-right font-mono font-black ${row.diferencia < 0 ? 'text-red-400' : row.diferencia > 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
+                    {row.diferencia > 0 ? `+${row.diferencia}` : row.diferencia}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                      row.estado === 'COMPLETO'
+                        ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+                        : row.estado === 'POSITIVO'
+                          ? 'bg-sky-950/70 border-sky-500/40 text-sky-300'
+                          : 'bg-red-950/70 border-red-500/40 text-red-300'
+                    }`}>
+                      {row.estado}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="bg-slate-950 font-black text-xs border-t border-slate-700">
+              <tr>
+                <td colSpan={2} className="px-3 py-2.5 text-slate-300 uppercase">Suma Total</td>
+                <td className="px-3 py-2.5 text-right font-mono text-slate-200">{managementSummary.totalFactura}</td>
+                <td className="px-3 py-2.5 text-right font-mono text-white">{managementSummary.totalFisico}</td>
+                <td className={`px-3 py-2.5 text-right font-mono ${managementSummary.totalDiferencia < 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {managementSummary.totalDiferencia > 0 ? `+${managementSummary.totalDiferencia}` : managementSummary.totalDiferencia}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        {/* Guía de acción para faltantes */}
+        {(managementSummary.hasShortages || managementSummary.bultosPendientes > 0) && (
+          <div className="bg-red-950/30 border border-red-500/40 rounded-2xl p-3.5 text-xs text-red-200 space-y-1">
+            <p className="font-black uppercase text-[11px] text-red-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-red-400" />
+              Guía de acción para faltantes (Diferencia &lt; 0 o Bultos Pendientes &gt; 0)
+            </p>
+            <ul className="list-disc list-inside space-y-0.5 text-[11px] text-red-100/90">
+              <li>Verificar bultos pendientes de descarga en patio/rastras.</li>
+              <li>Revisar registros en <strong>SIN DATOS</strong> y conciliar rollos sin etiqueta.</li>
+              <li>Comprobar coladas cruzadas (<strong>C001, C002, C003...</strong>) y posibles cruces entre diámetros o barcos.</li>
+              <li>Si persiste el faltante al cierre, escalar con evidencia a Gerencia / Compras.</li>
+            </ul>
+          </div>
+        )}
+      </div>
       {/* 1. KPIs Operativos Clave (Tarjetas Superiores) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Ritmo Promedio */}
