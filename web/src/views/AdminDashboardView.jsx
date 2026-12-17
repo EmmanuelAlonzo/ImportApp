@@ -74,10 +74,10 @@ export default function AdminDashboardView() {
           .eq("id", 1)
           .maybeSingle();
         if (!error && data && data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
-          const enabled = Boolean(data.mode1_enabled);
+          const enabled = data.mode1_enabled === true;
           setMode1Enabled(enabled);
           try {
-            localStorage.setItem("mode1_enabled", String(enabled));
+            localStorage.setItem("mode1_enabled", enabled ? "true" : "false");
           } catch {}
         }
       } catch {}
@@ -89,17 +89,32 @@ export default function AdminDashboardView() {
     const nextVal = !mode1Enabled;
     setMode1Enabled(nextVal);
     try {
-      localStorage.setItem("mode1_enabled", String(nextVal));
+      localStorage.setItem("mode1_enabled", nextVal ? "true" : "false");
       window.dispatchEvent(new CustomEvent("mode1-toggle", { detail: nextVal }));
     } catch {}
     try {
-      await supabase.from("app_config").upsert({
+      const { error } = await supabase.from("app_config").upsert({
         id: 1,
         mode1_enabled: nextVal,
         updated_at: new Date().toISOString(),
       });
+      if (error) {
+        console.error("Error al guardar mode1_enabled en app_config:", error);
+        setErrorMsg("Error al actualizar Secuencial: " + error.message);
+        setMode1Enabled(!nextVal);
+        try {
+          localStorage.setItem("mode1_enabled", !nextVal ? "true" : "false");
+          window.dispatchEvent(new CustomEvent("mode1-toggle", { detail: !nextVal }));
+        } catch {}
+      }
     } catch (err) {
-      console.warn("Aviso al guardar mode1_enabled en app_config:", err);
+      console.error("Excepción al guardar mode1_enabled en app_config:", err);
+      setErrorMsg("Error de red al actualizar Secuencial.");
+      setMode1Enabled(!nextVal);
+      try {
+        localStorage.setItem("mode1_enabled", !nextVal ? "true" : "false");
+        window.dispatchEvent(new CustomEvent("mode1-toggle", { detail: !nextVal }));
+      } catch {}
     }
   };
 

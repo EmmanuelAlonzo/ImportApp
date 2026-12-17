@@ -157,10 +157,10 @@ export default function MainDashboard() {
           setImportacionActiva(Boolean(data.importacion_activa));
         }
         if (data.mode1_enabled !== undefined && data.mode1_enabled !== null) {
-          const enabled = Boolean(data.mode1_enabled);
+          const enabled = data.mode1_enabled === true;
           setMode1Enabled(enabled);
           try {
-            localStorage.setItem('mode1_enabled', String(enabled));
+            localStorage.setItem('mode1_enabled', enabled ? 'true' : 'false');
           } catch {}
           if (!enabled) {
             setMode((prev) => {
@@ -288,10 +288,10 @@ export default function MainDashboard() {
             setImportacionActiva(Boolean(payload.new.importacion_activa));
           }
           if (payload.new && payload.new.mode1_enabled !== undefined) {
-            const enabled = Boolean(payload.new.mode1_enabled);
+            const enabled = payload.new.mode1_enabled === true;
             setMode1Enabled(enabled);
             try {
-              localStorage.setItem('mode1_enabled', String(enabled));
+              localStorage.setItem('mode1_enabled', enabled ? 'true' : 'false');
             } catch {}
             if (!enabled) {
               setMode((prev) => {
