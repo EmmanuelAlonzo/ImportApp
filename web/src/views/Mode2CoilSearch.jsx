@@ -81,6 +81,20 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   const [activeCrossCode, setActiveCrossCode] = useState(null);
   const [savingCross, setSavingCross] = useState(false);
 
+  // Menú desplegable personalizado de coladas
+  const [coladaMenuOpen, setColadaMenuOpen] = useState(false);
+  const coladaDropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (coladaDropdownRef.current && !coladaDropdownRef.current.contains(e.target)) {
+        setColadaMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   // Mensajes de retroalimentación
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -749,68 +763,126 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
         className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 sm:p-3 shadow-xl space-y-2"
       >
 
-        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-          <div className="flex-1 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="mode2-colada-select"
-                className="block text-[10px] font-black text-slate-400 tracking-wider uppercase"
-              >
+        <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+          <div className="flex-1 space-y-1" ref={coladaDropdownRef}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-[10px] font-black text-slate-300 tracking-wider uppercase">
                 Coladas Existentes ({coladaCatalog.length})
-              </label>
+              </span>
               {selectedColada && (
                 <button
                   type="button"
-                  onClick={() => handleSelectColada("")}
-                  className="text-[10px] font-bold text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded px-1.5 py-0.5 cursor-pointer"
+                  onClick={() => {
+                    setColadaMenuOpen(false);
+                    handleSelectColada("");
+                  }}
+                  className="text-[10px] font-bold text-slate-400 hover:text-white rounded px-1.5 py-0.5 cursor-pointer"
                 >
-                  Limpiar selección
+                  Limpiar
                 </button>
               )}
             </div>
             <div className="relative">
-              <select
-                id="mode2-colada-select"
-                value={selectedColada}
-                onChange={(e) => handleSelectColada(e.target.value)}
-                disabled={searching || confirming || loadingColadas}
-                className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-3 pl-10 pr-8 font-bold text-sm focus:border-sky-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 transition appearance-none cursor-pointer disabled:opacity-50"
-              >
-                <option value="">
-                  {loadingColadas
-                    ? "Cargando coladas..."
-                    : coladaCatalog.length === 0
-                      ? "Sin coladas cargadas para este calibre"
-                      : `-- Selecciona una colada (${coladaCatalog.length} disponibles) --`}
-                </option>
-                {coladaCatalog.map((c) => (
-                  <option key={c.colada} value={c.colada}>
-                    {c.colada} ({c.availableCount} pend. / {c.verifiedCount}{" "}
-                    verif.)
-                  </option>
-                ))}
-              </select>
-              <Flame className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+              {(() => {
+                const activeStats = coladaCatalog.find(
+                  (c) => c.colada === selectedColada,
+                );
+                return (
+                  <button
+                    type="button"
+                    disabled={searching || confirming || loadingColadas}
+                    onClick={() => setColadaMenuOpen((o) => !o)}
+                    className="flex items-center justify-between w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 py-2.5 px-3 font-bold text-xs sm:text-sm focus:border-sky-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <span className="flex items-center gap-2 min-w-0 truncate">
+                      <Flame className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span className="font-bold truncate">
+                        {loadingColadas
+                          ? "Cargando coladas..."
+                          : selectedColada
+                            ? selectedColada
+                            : coladaCatalog.length === 0
+                              ? "Sin coladas para este calibre"
+                              : `Selecciona una colada (${coladaCatalog.length})`}
+                      </span>
+                    </span>
+                    {activeStats && (
+                      <span className="flex items-center gap-2 text-[11px] font-mono shrink-0 ml-2">
+                        <span className="text-amber-400 font-semibold">
+                          {activeStats.availableCount} pend.
+                        </span>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-emerald-400 font-semibold">
+                          {activeStats.verifiedCount} verif.
+                        </span>
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
+
+              {coladaMenuOpen && coladaCatalog.length > 0 && (
+                <div className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto bg-slate-950 border border-slate-700 rounded-xl shadow-2xl divide-y divide-slate-800/80">
+                  {coladaCatalog.map((c) => {
+                    const isSelected = c.colada === selectedColada;
+                    const isCross = /^C\d+/i.test(String(c.colada || ""));
+                    return (
+                      <button
+                        key={c.colada}
+                        type="button"
+                        onClick={() => {
+                          setColadaMenuOpen(false);
+                          handleSelectColada(c.colada);
+                        }}
+                        className={`flex items-center justify-between w-full px-3 py-2.5 text-left text-xs sm:text-sm transition cursor-pointer ${
+                          isSelected
+                            ? "bg-sky-500/20 text-white"
+                            : "hover:bg-slate-800/80 text-slate-200"
+                        }`}
+                      >
+                        <span className="font-bold truncate flex items-center gap-1.5">
+                          {isCross && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-mono">
+                              CRUZADA
+                            </span>
+                          )}
+                          <span>{c.colada}</span>
+                        </span>
+                        <span className="flex items-center gap-2 text-[11px] font-mono shrink-0 ml-2">
+                          <span className="text-amber-400 font-semibold">
+                            {c.availableCount} pend.
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-emerald-400 font-semibold">
+                            {c.verifiedCount} verif.
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleNewCrossColada}
-            disabled={savingCross || !selectedDiam}
-            className="px-3 py-2.5 bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/50 text-amber-300 rounded-xl text-xs font-black transition active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-          >
-            <span>+ Nueva colada cruzada</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNextAvailable(selectedColada)}
-            disabled={
-              confirming || savingColada || searching || !selectedColada
-            }
-            className="px-4 py-3 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shrink-0"
-            title="Apartar el próximo rollo disponible de la colada seleccionada"
-          >
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleNewCrossColada}
+              disabled={savingCross || !selectedDiam}
+              className="px-2.5 py-2.5 bg-amber-950/70 hover:bg-amber-900/70 border border-amber-400/60 text-amber-300 rounded-xl text-[11px] sm:text-xs font-black transition active:scale-95 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+            >
+              <span>+ Nueva colada cruzada</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNextAvailable(selectedColada)}
+              disabled={
+                confirming || savingColada || searching || !selectedColada
+              }
+              className="px-3 py-2.5 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-[11px] sm:text-xs uppercase tracking-wider rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+              title="Apartar el próximo rollo disponible de la colada seleccionada"
+            >
             {searching ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
@@ -818,6 +890,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             )}
             <span>Siguiente disponible</span>
           </button>
+          </div>
         </div>
 
         {crossColadas.length > 0 && (
@@ -872,49 +945,35 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
         </div>
       ) : selectedRoll ? (
         <div className="bg-slate-800/90 rounded-3xl border-2 border-sky-500/40 shadow-2xl overflow-hidden flex flex-col transition-all">
-          <div className="bg-slate-950 p-4 sm:p-5 border-b border-slate-800 flex flex-wrap justify-between items-center gap-3">
-            <div>
-              <span className="text-[10px] font-black tracking-widest text-sky-400 block uppercase">
+          <div className="bg-slate-950 p-2 border-b border-slate-800 flex items-center justify-between gap-1.5">
+            <div className="min-w-0">
+              <span className="text-[9px] leading-none font-black tracking-widest text-sky-400 block uppercase truncate">
                 {selectedRoll.is_verified
                   ? "ROLLO YA VERIFICADO — EDITAR COLADA U OBSERVACIÓN"
                   : "PRÓXIMO ROLLO DISPONIBLE APARTADO"}
               </span>
-              <span className="text-2xl sm:text-3xl font-black tracking-wider text-white">
+              <span className="text-base sm:text-lg leading-tight font-black tracking-wider text-white block truncate mt-0.5">
                 Lote {selectedRoll.lote || "S/N"}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCancelSelection}
-                disabled={confirming || savingColada}
-                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center space-x-1 cursor-pointer"
-                title="Liberar este rollo"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Liberar</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNextAvailable(selectedColada)}
-                disabled={
-                  confirming || savingColada || searching || !selectedColada
-                }
-                className="px-3 py-2 bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/50 text-sky-300 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center space-x-1 cursor-pointer disabled:opacity-50"
-                title="Liberar este rollo y apartar el siguiente disponible"
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-                <span>Siguiente disponible</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleCancelSelection}
+              disabled={confirming || savingColada}
+              className="shrink-0 px-2 py-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white rounded-lg text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 flex items-center space-x-1 cursor-pointer"
+              title="Liberar este rollo"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Liberar</span>
+            </button>
           </div>
 
-          <div className="p-2.5 sm:p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900/30">
-            <div className="space-y-0.5 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
-              <span className="text-[10px] font-bold text-slate-400 tracking-wider block uppercase">
+          <div className="p-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-900/30">
+            <div className="space-y-0.5 bg-slate-900/60 p-1.5 rounded-lg border border-slate-800">
+              <span className="text-[9px] tracking-tight font-bold text-slate-400 block uppercase">
                 COIL
               </span>
-              <span className="text-base font-black text-white">
+              <span className="text-xs sm:text-sm leading-tight font-black text-white block">
                 {selectedRoll.coil || "S/N"}
               </span>
             </div>
@@ -1001,31 +1060,31 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
               )}
             </div>
 
-            <div className="space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
-              <span className="text-[10px] font-bold text-slate-400 tracking-wider block uppercase">
+            <div className="space-y-0.5 bg-slate-900/60 p-1.5 rounded-lg border border-slate-800">
+              <span className="text-[9px] tracking-tight font-bold text-slate-400 block uppercase">
                 PESO DE ETIQUETA
               </span>
               <div className="flex items-baseline space-x-1">
-                <span className="text-lg sm:text-xl font-black text-emerald-400">
+                <span className="text-xs sm:text-sm leading-tight font-black text-emerald-400">
                   {selectedRoll.peso
                     ? parseFloat(selectedRoll.peso).toLocaleString()
                     : "0.00"}
                 </span>
-                <span className="text-[10px] font-bold text-slate-400">KG</span>
+                <span className="text-[9px] font-bold text-slate-400">KG</span>
               </div>
             </div>
 
-            <div className="space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
-              <span className="text-[10px] font-bold text-slate-400 tracking-wider block uppercase">
+            <div className="space-y-0.5 bg-slate-900/60 p-1.5 rounded-lg border border-slate-800">
+              <span className="text-[9px] tracking-tight font-bold text-slate-400 block uppercase">
                 TIPO DE ACERO
               </span>
-              <span className="text-base sm:text-lg font-black text-slate-200">
+              <span className="text-xs sm:text-sm leading-tight font-black text-slate-200 block">
                 {selectedRoll.sae || "Acero Estándar"}
               </span>
             </div>
 
             {selectedRoll.sku && (
-              <div className="sm:col-span-2 md:col-span-4 bg-slate-900/40 p-2.5 rounded-xl border border-slate-800 flex items-center justify-between text-xs font-mono text-slate-400">
+              <div className="col-span-2 sm:col-span-4 bg-slate-900/40 py-1 px-2 rounded-lg border border-slate-800 flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <span>
                   SKU:{" "}
                   <strong className="text-slate-200">{selectedRoll.sku}</strong>

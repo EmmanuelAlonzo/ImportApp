@@ -1068,24 +1068,18 @@ export default function MainDashboard() {
                       Sin registros pendientes de verificación en planta.
                     </div>
                   ) : (
-                    <div
-                      className="flex space-x-2 sm:space-x-3 md:space-x-0 md:gap-2.5 overflow-x-auto md:overflow-visible flex-nowrap md:flex-wrap scrollbar-none px-1 py-1.5 max-w-full touch-pan-x"
+                    <select
+                      value={selectedDiam}
+                      onChange={(e) => handleDiamChange(e.target.value)}
+                      disabled={loadingDiams}
+                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-2.5 font-bold text-xs sm:text-sm focus:border-sky-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 transition cursor-pointer disabled:opacity-50"
                     >
                       {diameters.map((d) => (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => handleDiamChange(d)}
-                          className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs font-black tracking-wider transition-all border whitespace-nowrap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer flex-shrink-0 ${
-                            selectedDiam === d
-                              ? 'bg-sky-500 hover:bg-sky-400 text-slate-900 border-sky-400 font-extrabold shadow-lg shadow-sky-500/20'
-                              : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700 hover:border-slate-500 hover:text-white'
-                          }`}
-                        >
+                        <option key={d} value={d}>
                           {d.toUpperCase().includes('MM') ? d : `${d} MM`}
-                        </button>
+                        </option>
                       ))}
-                    </div>
+                    </select>
                   )}
                 </div>
 
