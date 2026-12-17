@@ -110,25 +110,13 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
     try {
       let { data, error: qErr } = await supabase
         .from("registros_importacion")
-        .select(
-          "id, colada, coil, lote, peso, peso_neto, sae, sku, is_verified, reserved_by, observacion, row_number, sheet_name, spreadsheet_id",
-        )
+        .select("*")
         .eq("sheet_name", selectedDiam)
         .order("row_number", { ascending: true, nullsFirst: false })
         .order("id", { ascending: true })
         .limit(2000);
 
-      if (qErr) {
-        const res = await supabase
-          .from("registros_importacion")
-          .select("*")
-          .eq("sheet_name", selectedDiam)
-          .order("row_number", { ascending: true, nullsFirst: false })
-          .order("id", { ascending: true })
-          .limit(2000);
-        if (res.error) throw res.error;
-        data = res.data;
-      }
+      if (qErr) throw qErr;
 
       const catalog = (Array.isArray(data) ? data : [])
         .slice()

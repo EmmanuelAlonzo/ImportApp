@@ -152,10 +152,14 @@ export default function MainDashboard() {
         error = fallback.error;
       }
 
-      if (!error && data) {
-        if (data.importacion_activa !== undefined && data.importacion_activa !== null) {
-          setImportacionActiva(Boolean(data.importacion_activa));
-        }
+      if (!error && data && data.importacion_activa !== undefined && data.importacion_activa !== null) {
+        setImportacionActiva(Boolean(data.importacion_activa));
+      }
+    } catch (err) {
+      console.warn('Aviso al consultar importacion_activa en app_config:', err);
+    }
+
+    try {
       const { data: m1Data, error: m1Error } = await supabase
         .from('app_config')
         .select('value')
@@ -178,9 +182,8 @@ export default function MainDashboard() {
           });
         }
       }
-      }
     } catch (err) {
-      console.warn('Aviso al consultar app_config:', err);
+      console.warn('Aviso al consultar mode1_enabled en app_config:', err);
     }
   };
 
