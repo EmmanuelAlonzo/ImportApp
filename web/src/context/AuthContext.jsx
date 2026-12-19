@@ -106,6 +106,10 @@ export const AuthProvider = ({ children }) => {
     const [isAppActive, setIsAppActive] = useState(true);
     const [sessionKickedMessage, setSessionKickedMessage] = useState('');
     const kickingRef = useRef(false);
+    const currentTokenRef = useRef(
+        typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('session_token') : null
+    );
+    const validationVersionRef = useRef(0);
 
     useEffect(() => {
         // Asegurar que el ID de terminal esté inicializado en localStorage
@@ -225,6 +229,9 @@ export const AuthProvider = ({ children }) => {
             safeUser.session_token = newToken;
             safeUser.current_device_id = localDeviceId;
             sessionStorage.setItem('session_token', newToken);
+            currentTokenRef.current = newToken;
+            validationVersionRef.current += 1;
+            kickingRef.current = false;
             sessionStorage.setItem('@user_session', JSON.stringify(safeUser));
             sessionStorage.setItem('usuario_activo', JSON.stringify(safeUser));
             setSessionKickedMessage('');
@@ -291,6 +298,9 @@ export const AuthProvider = ({ children }) => {
             const { pin: _omittedPin, ...safeUpdatedUser } = updatedUser;
 
             sessionStorage.setItem('session_token', newToken);
+            currentTokenRef.current = newToken;
+            validationVersionRef.current += 1;
+            kickingRef.current = false;
             safeUpdatedUser.session_token = newToken;
             safeUpdatedUser.current_device_id = localDeviceId;
 
@@ -449,8 +459,9 @@ export const AuthProvider = ({ children }) => {
         };
 
         const validateActiveSession = async () => {
-            const localToken = sessionStorage.getItem('session_token');
-            if (!localToken) return;
+            const expectedToken = currentTokenRef.current || sessionStorage.getItem('session_token');
+            if (!expectedToken) return;
+            const reqVersion = ++validationVersionRef.current;
             try {
                 const { data, error } = await supabase
                     .from('usuarios_app')
@@ -458,23 +469,24 @@ export const AuthProvider = ({ children }) => {
                     .eq('id', user.id)
                     .maybeSingle();
 
-                if (cancelled || error || !data) return;
+                if (cancelled || error || !data || reqVersion !== validationVersionRef.current) return;
 
-                if (data.session_token !== localToken) {
+                const latestLocalToken = currentTokenRef.current || sessionStorage.getItem('session_token');
+                if (data.session_token && latestLocalToken && data.session_token !== latestLocalToken) {
                     forceRemoteLogout();
                 }
             } catch {}
         };
 
         validateActiveSession();
-        const intervalId = setInterval(validateActiveSession, 25000);
+        const intervalId = setInterval(validateActiveSession, 8000);
         const onFocus = () => validateActiveSession();
         const onVisibility = () => {
             if (document.visibilityState === 'visible') validateActiveSession();
         };
 
         const channel = supabase
-            .channel(`single_session_${user.id}`)
+            .channel(`single_session_${user.id}_${Date.now()}`)
             .on(
                 'postgres_changes',
                 {
@@ -484,8 +496,9 @@ export const AuthProvider = ({ children }) => {
                     filter: `id=eq.${user.id}`,
                 },
                 (payload) => {
-                    const localToken = sessionStorage.getItem('session_token');
-                    if (localToken && payload.new && payload.new.session_token !== localToken) {
+                    const remoteToken = payload.new?.session_token;
+                    const activeToken = currentTokenRef.current || sessionStorage.getItem('session_token');
+                    if (remoteToken && activeToken && remoteToken !== activeToken) {
                         forceRemoteLogout();
                     }
                 }
