@@ -90,6 +90,7 @@ export default function MainDashboard() {
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgError, setCfgError] = useState('');
   const [cfgSuccess, setCfgSuccess] = useState('');
+  const [cfgSection, setCfgSection] = useState(null); // null | 'email' | 'pin'
 
   useEffect(() => {
     if (!user?.id) return;
@@ -873,15 +874,6 @@ export default function MainDashboard() {
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setShowCloseModal(true)}
-                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 flex items-center space-x-1 cursor-pointer text-xs font-bold shrink-0 whitespace-nowrap"
-                title="Cerrar sesión de operario"
-              >
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-[10px]">Cerrar</span>
-              </button>
             </div>
 
             {/* Acciones en Escritorio (>= sm) con flex-wrap para nunca recortar Cerrar Sesión */}
@@ -943,21 +935,13 @@ export default function MainDashboard() {
                 onClick={() => {
                   setCfgError('');
                   setCfgSuccess('');
+                  setCfgSection(null);
                   setShowUserConfig(true);
                 }}
-                className="p-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 rounded-xl transition cursor-pointer shrink-0"
+                className="p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer shrink-0"
                 title="Configuración de usuario"
               >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCloseModal(true)}
-                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 flex items-center space-x-2 cursor-pointer shrink-0 whitespace-nowrap"
-                title="Cerrar sesión de operario"
-              >
-                <LogOut className="w-4 h-4 shrink-0" />
-                <span className="text-xs font-bold">Cerrar Sesión</span>
+                <Settings className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>
@@ -1357,6 +1341,15 @@ export default function MainDashboard() {
               )}
             </div>
 
+            <div className="flex items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-2xl px-3 py-2">
+              <span className="text-xs font-black text-white truncate">
+                {user?.nombre || 'Operario'}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[10px] font-black uppercase shrink-0">
+                {user?.rol || 'OPERADOR'}
+              </span>
+            </div>
+
             {cfgError && (
               <div className="bg-red-950/70 border border-red-500/60 text-red-200 text-xs p-2.5 rounded-xl font-bold">
                 {cfgError}
@@ -1368,80 +1361,160 @@ export default function MainDashboard() {
               </div>
             )}
 
-            <form onSubmit={handleSaveUserConfig} className="space-y-3">
-              <div>
-                <label className="text-[10px] font-black text-slate-400 uppercase block mb-1">
-                  Correo personal {onboardingForced ? '(obligatorio)' : '(opcional)'}
-                </label>
-                <input
-                  type="email"
-                  value={cfgEmail}
-                  onChange={(e) => setCfgEmail(e.target.value)}
-                  placeholder="operador@correo.com"
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-xs font-bold"
-                />
-              </div>
-
-              <div className="border-t border-slate-800 pt-2.5 space-y-2.5">
-                <span className="text-[10px] font-black text-slate-400 uppercase block">
-                  Cambiar PIN
-                </span>
-                {!onboardingForced && (
-                  <input
-                    type="password"
-                    maxLength={6}
-                    value={cfgCurrentPin}
-                    onChange={(e) => setCfgCurrentPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="PIN actual"
-                    className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
-                  />
-                )}
-                <div className="flex gap-2">
-                  {[4, 6].map((len) => (
+            <form onSubmit={handleSaveUserConfig} className="space-y-2.5">
+              {/* Sección 1: Correo personal */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-black text-slate-400 uppercase block">
+                      Correo personal {onboardingForced ? '(obligatorio)' : ''}
+                    </span>
+                    <span className="text-xs font-bold text-slate-200 truncate block">
+                      {cfgEmail ? cfgEmail : 'Sin correo registrado'}
+                    </span>
+                  </div>
+                  {!onboardingForced && (
                     <button
-                      key={len}
                       type="button"
-                      onClick={() => {
-                        setCfgPinLength(len);
-                        setCfgNewPin('');
-                        setCfgConfirmPin('');
-                      }}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
-                        cfgPinLength === len
-                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-                          : 'bg-slate-950 border-slate-700 text-slate-400'
-                      }`}
+                      onClick={() => setCfgSection(cfgSection === 'email' ? null : 'email')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-bold cursor-pointer shrink-0"
                     >
-                      {len} dígitos
+                      {cfgSection === 'email' ? 'Cerrar' : cfgEmail ? 'Editar' : 'Agregar'}
                     </button>
-                  ))}
+                  )}
                 </div>
-                <input
-                  type="password"
-                  maxLength={cfgPinLength}
-                  value={cfgNewPin}
-                  onChange={(e) => setCfgNewPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder={`PIN nuevo (${cfgPinLength} dígitos)`}
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
-                />
-                <input
-                  type="password"
-                  maxLength={cfgPinLength}
-                  value={cfgConfirmPin}
-                  onChange={(e) => setCfgConfirmPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Confirmar PIN nuevo"
-                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
-                />
+
+                {(onboardingForced || cfgSection === 'email') && (
+                  <div className="space-y-2 pt-1 border-t border-slate-800/80">
+                    <input
+                      type="email"
+                      value={cfgEmail}
+                      onChange={(e) => setCfgEmail(e.target.value)}
+                      placeholder="operador@correo.com"
+                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-xs font-bold"
+                    />
+                    {!onboardingForced && (
+                      <button
+                        type="submit"
+                        disabled={cfgSaving}
+                        className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        {cfgSaving ? 'Guardando...' : 'Guardar correo'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="submit"
-                disabled={cfgSaving}
-                className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
-              >
-                {cfgSaving ? 'Guardando...' : 'Guardar configuración'}
-              </button>
+              {/* Sección 2: Cambiar PIN */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-black text-slate-400 uppercase block">
+                      Seguridad
+                    </span>
+                    <span className="text-xs font-bold text-slate-200 block">
+                      Cambiar PIN ({cfgPinLength} dígitos)
+                    </span>
+                  </div>
+                  {!onboardingForced && (
+                    <button
+                      type="button"
+                      onClick={() => setCfgSection(cfgSection === 'pin' ? null : 'pin')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      {cfgSection === 'pin' ? 'Cerrar' : 'Cambiar'}
+                    </button>
+                  )}
+                </div>
+
+                {(onboardingForced || cfgSection === 'pin') && (
+                  <div className="space-y-2 pt-1 border-t border-slate-800/80">
+                    {!onboardingForced && (
+                      <input
+                        type="password"
+                        maxLength={6}
+                        value={cfgCurrentPin}
+                        onChange={(e) => setCfgCurrentPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="PIN actual"
+                        className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                      />
+                    )}
+                    <div className="flex gap-2">
+                      {[4, 6].map((len) => (
+                        <button
+                          key={len}
+                          type="button"
+                          onClick={() => {
+                            setCfgPinLength(len);
+                            setCfgNewPin('');
+                            setCfgConfirmPin('');
+                          }}
+                          className={`flex-1 py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
+                            cfgPinLength === len
+                              ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                              : 'bg-slate-950 border-slate-700 text-slate-400'
+                          }`}
+                        >
+                          {len} dígitos
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="password"
+                      maxLength={cfgPinLength}
+                      value={cfgNewPin}
+                      onChange={(e) => setCfgNewPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder={`PIN nuevo (${cfgPinLength} dígitos)`}
+                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                    />
+                    <input
+                      type="password"
+                      maxLength={cfgPinLength}
+                      value={cfgConfirmPin}
+                      onChange={(e) => setCfgConfirmPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Confirmar PIN nuevo"
+                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                    />
+                    {!onboardingForced && (
+                      <button
+                        type="submit"
+                        disabled={cfgSaving}
+                        className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        {cfgSaving ? 'Guardando...' : 'Guardar PIN'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {onboardingForced && (
+                <button
+                  type="submit"
+                  disabled={cfgSaving}
+                  className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {cfgSaving ? 'Guardando...' : 'Guardar configuración'}
+                </button>
+              )}
             </form>
+
+            {!onboardingForced && (
+              <div className="border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUserConfig(false);
+                    setShowCloseModal(true);
+                  }}
+                  className="w-full py-2.5 px-3 bg-rose-950/40 hover:bg-rose-950/70 text-rose-300 border border-rose-500/40 hover:border-rose-400/60 rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Cerrar Sesión</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

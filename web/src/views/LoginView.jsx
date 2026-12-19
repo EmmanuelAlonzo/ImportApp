@@ -103,36 +103,52 @@ export default function LoginView() {
     }
     setForgotLoading(true);
     try {
-      const nowIso = new Date().toISOString();
-      const { data: codeRow, error: codeErr } = await supabase
-        .from('pin_reset_codes')
-        .select('id, expires_at, used')
-        .eq('user_id', selectedUser)
-        .eq('code', forgotCode.trim())
-        .eq('used', false)
-        .gt('expires_at', nowIso)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('reset_pin_with_code', {
+        p_user_id: String(selectedUser),
+        p_code: forgotCode.trim(),
+        p_new_pin: forgotNewPin,
+        p_pin_length: forgotPinLength,
+      });
 
-      if (codeErr || !codeRow) {
-        throw new Error('Código inválido o expirado.');
+      if (!rpcErr && rpcData) {
+        if (!rpcData.ok) {
+          throw new Error(rpcData.message || 'Código inválido o expirado.');
+        }
+      } else {
+        const nowIso = new Date().toISOString();
+        const { data: codeRow, error: codeErr } = await supabase
+          .from('pin_reset_codes')
+          .select('id, expires_at, used')
+          .eq('user_id', selectedUser)
+          .eq('code', forgotCode.trim())
+          .eq('used', false)
+          .gt('expires_at', nowIso)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (codeErr) {
+          throw new Error(`Error al validar código (${codeErr.code || 'RLS'}): ${codeErr.message}`);
+        }
+        if (!codeRow) {
+          throw new Error('Código inválido o expirado.');
+        }
+
+        const { error: updErr } = await supabase
+          .from('usuarios_app')
+          .update({
+            pin: forgotNewPin,
+            pin_length: forgotPinLength,
+            require_onboarding: false,
+          })
+          .eq('id', selectedUser);
+        if (updErr) throw updErr;
+
+        await supabase
+          .from('pin_reset_codes')
+          .update({ used: true })
+          .eq('id', codeRow.id);
       }
-
-      const { error: updErr } = await supabase
-        .from('usuarios_app')
-        .update({
-          pin: forgotNewPin,
-          pin_length: forgotPinLength,
-          require_onboarding: false,
-        })
-        .eq('id', selectedUser);
-      if (updErr) throw updErr;
-
-      await supabase
-        .from('pin_reset_codes')
-        .update({ used: true })
-        .eq('id', codeRow.id);
 
       setShowForgotModal(false);
       setPin('');
@@ -149,6 +165,14 @@ export default function LoginView() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (showForgotModal) {
+        if (e.key === 'Escape' && !forgotLoading) {
+          e.preventDefault();
+          setShowForgotModal(false);
+        }
+        return;
+      }
 
       if (showPinResetModal) {
         if (e.key === 'Escape') {
@@ -210,6 +234,8 @@ export default function LoginView() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    showForgotModal,
+    forgotLoading,
     showPinResetModal,
     pinResetError,
     savingPin,
@@ -342,6 +368,10 @@ export default function LoginView() {
     }
     if (newPin === '0000') {
       setPinResetError('El nuevo PIN no puede ser el código temporal 0000.');
+      return;
+    }
+    if (isObviousPin(newPin)) {
+      setPinResetError('Elige un PIN más seguro (no uses dígitos repetidos ni secuencias triviales).');
       return;
     }
     if (newPin !== confirmPin) {
@@ -603,9 +633,12 @@ export default function LoginView() {
                   </label>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
                     maxLength={6}
                     value={forgotCode}
-                    onChange={(e) => setForgotCode(e.target.value.replace(/\D/g, ''))}
+                    onChange={(e) => setForgotCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="000000"
                     className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest"
                   />
