@@ -874,6 +874,15 @@ export default function MainDashboard() {
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
+              <div className="h-4 w-px bg-slate-800 mx-0.5 shrink-0" />
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(true)}
+                className="p-1.5 bg-slate-900 hover:bg-slate-800 text-rose-400 border border-slate-800 hover:border-rose-500/40 rounded-xl transition cursor-pointer shrink-0"
+                title="Cerrar sesión"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             {/* Acciones en Escritorio (>= sm) con flex-wrap para nunca recortar Cerrar Sesión */}
@@ -942,6 +951,15 @@ export default function MainDashboard() {
                 title="Configuración de usuario"
               >
                 <Settings className="w-4 h-4 shrink-0" />
+              </button>
+              <div className="h-5 w-px bg-slate-800 mx-0.5 shrink-0" />
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(true)}
+                className="p-2 bg-slate-900 hover:bg-slate-800 text-rose-400 hover:text-rose-300 border border-slate-800 hover:border-rose-500/40 rounded-xl transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 cursor-pointer shrink-0"
+                title="Cerrar sesión"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>
@@ -1323,8 +1341,20 @@ export default function MainDashboard() {
 
       {/* Modal de Confirmación Cerrar Sesión */}
       {showUserConfig && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
+        <div
+          onClick={() => {
+            if (!onboardingForced) setShowUserConfig(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !onboardingForced) setShowUserConfig(false);
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex justify-end"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm h-full bg-slate-900 border-l border-slate-800 p-5 flex flex-col justify-between overflow-y-auto shadow-2xl"
+          >
+            <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
               <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <Settings className="w-4 h-4 text-sky-400" />
@@ -1501,7 +1531,7 @@ export default function MainDashboard() {
             </form>
 
             {!onboardingForced && (
-              <div className="border-t border-slate-800 pt-3">
+              <div className="border-t border-slate-800 pt-3 mt-4">
                 <button
                   type="button"
                   onClick={() => {
@@ -1515,6 +1545,7 @@ export default function MainDashboard() {
                 </button>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

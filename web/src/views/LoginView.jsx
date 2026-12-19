@@ -6,7 +6,17 @@ import { isObviousPin } from '../utils/pinValidation';
 import { Lock, User as UserIcon, AlertTriangle, ShieldAlert, KeyRound, Loader2, CheckCircle2 } from 'lucide-react';
 
 export default function LoginView() {
-  const { login, forceSessionOverride, completeLoginAfterPinReset } = useAuth();
+  const { login, forceSessionOverride, completeLoginAfterPinReset, sessionKickedMessage } = useAuth();
+  const [sessionNotice, setSessionNotice] = useState(() => {
+    try {
+      const msg = sessionStorage.getItem('importapp_session_notice');
+      if (msg) {
+        sessionStorage.removeItem('importapp_session_notice');
+        return msg;
+      }
+    } catch {}
+    return '';
+  });
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState('');
   const [pin, setPin] = useState('');
@@ -443,6 +453,12 @@ export default function LoginView() {
 
         {/* Form Body */}
         <div className="p-6 space-y-6">
+          {(sessionNotice || sessionKickedMessage) && !error && (
+            <div className="bg-amber-950/70 border border-amber-500/60 text-amber-200 text-xs px-4 py-3 rounded-xl text-center font-bold">
+              {sessionNotice || sessionKickedMessage}
+            </div>
+          )}
+
           {error && (
             <div className="bg-red-950/60 border border-red-500/50 text-red-200 text-xs px-4 py-3 rounded-xl text-center font-bold tracking-wide animate-pulse">
               {error}

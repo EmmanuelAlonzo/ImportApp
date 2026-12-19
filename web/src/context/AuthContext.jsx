@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabase';
 
 const AuthContext = createContext({});
@@ -104,6 +104,8 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const [isAppActive, setIsAppActive] = useState(true);
+    const [sessionKickedMessage, setSessionKickedMessage] = useState('');
+    const kickingRef = useRef(false);
 
     useEffect(() => {
         // Asegurar que el ID de terminal esté inicializado en localStorage
@@ -225,6 +227,7 @@ export const AuthProvider = ({ children }) => {
             sessionStorage.setItem('session_token', newToken);
             sessionStorage.setItem('@user_session', JSON.stringify(safeUser));
             sessionStorage.setItem('usuario_activo', JSON.stringify(safeUser));
+            setSessionKickedMessage('');
             setUser(safeUser);
             return { success: true, user: safeUser };
         } catch (e) {
@@ -421,6 +424,85 @@ export const AuthProvider = ({ children }) => {
 
     const operatorId = getOperatorId(user);
 
+    // Validación y cierre forzado remoto si se inicia sesión en otro dispositivo
+    useEffect(() => {
+        if (!user?.id) return;
+        let cancelled = false;
+
+        const forceRemoteLogout = () => {
+            if (kickingRef.current) return;
+            kickingRef.current = true;
+            try {
+                sessionStorage.removeItem('session_token');
+                sessionStorage.removeItem('@user_session');
+                sessionStorage.removeItem('usuario_activo');
+                localStorage.removeItem('@user_session');
+                localStorage.removeItem('usuario_activo');
+                sessionStorage.setItem(
+                    'importapp_session_notice',
+                    'Se cerró la sesión porque iniciaste en otro dispositivo.'
+                );
+            } catch {}
+            setSessionKickedMessage('Se cerró la sesión porque iniciaste en otro dispositivo.');
+            setUser(null);
+            window.location.replace(window.location.origin + window.location.pathname);
+        };
+
+        const validateActiveSession = async () => {
+            const localToken = sessionStorage.getItem('session_token');
+            if (!localToken) return;
+            try {
+                const { data, error } = await supabase
+                    .from('usuarios_app')
+                    .select('session_token')
+                    .eq('id', user.id)
+                    .maybeSingle();
+
+                if (cancelled || error || !data) return;
+
+                if (data.session_token !== localToken) {
+                    forceRemoteLogout();
+                }
+            } catch {}
+        };
+
+        validateActiveSession();
+        const intervalId = setInterval(validateActiveSession, 25000);
+        const onFocus = () => validateActiveSession();
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible') validateActiveSession();
+        };
+
+        const channel = supabase
+            .channel(`single_session_${user.id}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: 'UPDATE',
+                    schema: 'public',
+                    table: 'usuarios_app',
+                    filter: `id=eq.${user.id}`,
+                },
+                (payload) => {
+                    const localToken = sessionStorage.getItem('session_token');
+                    if (localToken && payload.new && payload.new.session_token !== localToken) {
+                        forceRemoteLogout();
+                    }
+                }
+            )
+            .subscribe();
+
+        window.addEventListener('focus', onFocus);
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            cancelled = true;
+            clearInterval(intervalId);
+            supabase.removeChannel(channel);
+            window.removeEventListener('focus', onFocus);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, [user?.id]);
+
     // Liberar sesión y rollos apartados automáticamente al cerrar pestaña o navegador
     useEffect(() => {
         if (!user?.id) return;
@@ -444,6 +526,8 @@ export const AuthProvider = ({ children }) => {
             getDeviceId,
             loading,
             isAppActive,
+            sessionKickedMessage,
+            clearSessionKickedMessage: () => setSessionKickedMessage(''),
             login,
             logout,
             forceSessionOverride,
