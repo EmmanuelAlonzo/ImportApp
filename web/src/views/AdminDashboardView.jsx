@@ -64,6 +64,7 @@ export default function AdminDashboardView() {
       return false;
     }
   });
+  const [requireOnboardingGlobal, setRequireOnboardingGlobal] = useState(false);
 
   useEffect(() => {
     const fetchMode1Config = async () => {
@@ -80,10 +81,40 @@ export default function AdminDashboardView() {
             localStorage.setItem("mode1_enabled", enabled ? "true" : "false");
           } catch {}
         }
+        const { data: onbData } = await supabase
+          .from("app_config")
+          .select("value")
+          .eq("key", "require_onboarding_global")
+          .maybeSingle();
+        if (onbData && onbData.value !== undefined && onbData.value !== null) {
+          setRequireOnboardingGlobal(onbData.value === true || onbData.value === "true");
+        }
       } catch {}
     };
     fetchMode1Config();
   }, []);
+
+  const handleToggleOnboardingGlobal = async () => {
+    const nextVal = !requireOnboardingGlobal;
+    setRequireOnboardingGlobal(nextVal);
+    try {
+      const { error } = await supabase.from("app_config").upsert(
+        {
+          key: "require_onboarding_global",
+          value: nextVal ? "true" : "false",
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+      if (error) {
+        setRequireOnboardingGlobal(!nextVal);
+        setErrorMsg("Error al actualizar Modo Producción: " + error.message);
+      }
+    } catch {
+      setRequireOnboardingGlobal(!nextVal);
+      setErrorMsg("Error de red al actualizar Modo Producción.");
+    }
+  };
 
   const handleToggleMode1 = async () => {
     const nextVal = !mode1Enabled;
@@ -1135,6 +1166,30 @@ export default function AdminDashboardView() {
                     }`}
                   >
                     {mode1Enabled ? "ACTIVADO" : "DESACTIVADO"}
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-700/70 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-black text-slate-200 block">
+                      Modo Producción: Exigir Correo y Cambio de PIN
+                    </span>
+                    <span className="text-[10px] text-slate-400 block">
+                      {requireOnboardingGlobal
+                        ? "Activo: usuarios sin correo o con PIN reseteado deben configurarlos"
+                        : "Desactivado: acceso directo para pruebas"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleOnboardingGlobal}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black tracking-wider transition cursor-pointer border shrink-0 ${
+                      requireOnboardingGlobal
+                        ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                        : "bg-slate-800 border-slate-600 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {requireOnboardingGlobal ? "ACTIVADO" : "DESACTIVADO"}
                   </button>
                 </div>
 

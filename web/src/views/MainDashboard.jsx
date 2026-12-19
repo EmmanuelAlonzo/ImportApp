@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase, releaseOperatorReservations } from '../services/supabase';
+import { isObviousPin } from '../utils/pinValidation';
 import { sheetSyncService } from '../services/sheetSyncService';
 import Mode1SequentialView from './Mode1SequentialView';
 import Mode2CoilSearch from './Mode2CoilSearch';
@@ -77,6 +78,113 @@ export default function MainDashboard() {
   // Visor Público de Reetiquetado de Rollos
   const [showReconciledBoard, setShowReconciledBoard] = useState(false);
   const [reconciledCount, setReconciledCount] = useState(0);
+
+  // Configuración de usuario (correo + cambio de PIN 4/6 dígitos + onboarding)
+  const [showUserConfig, setShowUserConfig] = useState(false);
+  const [onboardingForced, setOnboardingForced] = useState(false);
+  const [cfgEmail, setCfgEmail] = useState(user?.email || '');
+  const [cfgCurrentPin, setCfgCurrentPin] = useState('');
+  const [cfgPinLength, setCfgPinLength] = useState(user?.pin_length === 6 ? 6 : 4);
+  const [cfgNewPin, setCfgNewPin] = useState('');
+  const [cfgConfirmPin, setCfgConfirmPin] = useState('');
+  const [cfgSaving, setCfgSaving] = useState(false);
+  const [cfgError, setCfgError] = useState('');
+  const [cfgSuccess, setCfgSuccess] = useState('');
+
+  useEffect(() => {
+    if (!user?.id) return;
+    setCfgEmail(user.email || '');
+    setCfgPinLength(user.pin_length === 6 ? 6 : 4);
+    const checkOnboarding = async () => {
+      try {
+        const { data } = await supabase
+          .from('app_config')
+          .select('value')
+          .eq('key', 'require_onboarding_global')
+          .maybeSingle();
+        const globalReq = data?.value === true || data?.value === 'true';
+        if (globalReq && (!user.email || user.require_onboarding)) {
+          setOnboardingForced(true);
+          setShowUserConfig(true);
+        }
+      } catch {}
+    };
+    checkOnboarding();
+  }, [user?.id]);
+
+  const handleSaveUserConfig = async (e) => {
+    e.preventDefault();
+    setCfgError('');
+    setCfgSuccess('');
+    const cleanEmail = cfgEmail.trim();
+    if (onboardingForced && !cleanEmail) {
+      setCfgError('Ingresa tu correo personal para continuar.');
+      return;
+    }
+    const wantsPinChange = cfgNewPin.length > 0 || cfgConfirmPin.length > 0 || onboardingForced;
+    if (wantsPinChange) {
+      if (!onboardingForced && !cfgCurrentPin.trim()) {
+        setCfgError('Ingresa tu PIN actual.');
+        return;
+      }
+      if (cfgNewPin.length !== cfgPinLength) {
+        setCfgError(`El nuevo PIN debe tener ${cfgPinLength} dígitos.`);
+        return;
+      }
+      if (cfgNewPin !== cfgConfirmPin) {
+        setCfgError('Los nuevos PINs no coinciden.');
+        return;
+      }
+      if (isObviousPin(cfgNewPin)) {
+        setCfgError('Elige un PIN más seguro (sin secuencias ni dígitos repetidos).');
+        return;
+      }
+      if (!onboardingForced && cfgNewPin === cfgCurrentPin.trim()) {
+        setCfgError('El nuevo PIN no puede ser igual al PIN actual.');
+        return;
+      }
+    }
+
+    setCfgSaving(true);
+    try {
+      if (wantsPinChange && !onboardingForced) {
+        const { data: verifyRow } = await supabase
+          .from('usuarios_app')
+          .select('id')
+          .eq('id', user.id)
+          .eq('pin', cfgCurrentPin.trim())
+          .maybeSingle();
+        if (!verifyRow) {
+          throw new Error('El PIN actual es incorrecto.');
+        }
+      }
+
+      const payload = {
+        email: cleanEmail || null,
+        require_onboarding: false,
+      };
+      if (wantsPinChange) {
+        payload.pin = cfgNewPin;
+        payload.pin_length = cfgPinLength;
+      }
+
+      const { error: updErr } = await supabase
+        .from('usuarios_app')
+        .update(payload)
+        .eq('id', user.id);
+      if (updErr) throw updErr;
+
+      setOnboardingForced(false);
+      setCfgCurrentPin('');
+      setCfgNewPin('');
+      setCfgConfirmPin('');
+      setCfgSuccess('Configuración guardada correctamente.');
+    } catch (err) {
+      setCfgError(err?.message || 'Error al guardar configuración.');
+    } finally {
+      setCfgSaving(false);
+    }
+  };
 
   // Panel de Avance Global (Métricas exactas)
   const [metrics, setMetrics] = useState({ total: 0, verified: 0, pending: 0, efficiency: 0 });
@@ -755,6 +863,18 @@ export default function MainDashboard() {
 
               <button
                 type="button"
+                onClick={() => {
+                  setCfgError('');
+                  setCfgSuccess('');
+                  setShowUserConfig(true);
+                }}
+                className="p-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 rounded-xl transition cursor-pointer shrink-0"
+                title="Configuración de usuario"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowCloseModal(true)}
                 className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-red-400 border border-slate-800 hover:border-slate-700 rounded-xl transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 flex items-center space-x-1 cursor-pointer text-xs font-bold shrink-0 whitespace-nowrap"
                 title="Cerrar sesión de operario"
@@ -818,6 +938,18 @@ export default function MainDashboard() {
                 </button>
               )}
 
+              <button
+                type="button"
+                onClick={() => {
+                  setCfgError('');
+                  setCfgSuccess('');
+                  setShowUserConfig(true);
+                }}
+                className="p-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 rounded-xl transition cursor-pointer shrink-0"
+                title="Configuración de usuario"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => setShowCloseModal(true)}
@@ -1206,6 +1338,114 @@ export default function MainDashboard() {
       </main>
 
       {/* Modal de Confirmación Cerrar Sesión */}
+      {showUserConfig && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <Settings className="w-4 h-4 text-sky-400" />
+                <span>{onboardingForced ? 'Configuración Inicial' : 'Configuración'}</span>
+              </h3>
+              {!onboardingForced && (
+                <button
+                  type="button"
+                  onClick={() => setShowUserConfig(false)}
+                  className="text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              )}
+            </div>
+
+            {cfgError && (
+              <div className="bg-red-950/70 border border-red-500/60 text-red-200 text-xs p-2.5 rounded-xl font-bold">
+                {cfgError}
+              </div>
+            )}
+            {cfgSuccess && (
+              <div className="bg-emerald-950/70 border border-emerald-500/60 text-emerald-200 text-xs p-2.5 rounded-xl font-bold">
+                {cfgSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveUserConfig} className="space-y-3">
+              <div>
+                <label className="text-[10px] font-black text-slate-400 uppercase block mb-1">
+                  Correo personal {onboardingForced ? '(obligatorio)' : '(opcional)'}
+                </label>
+                <input
+                  type="email"
+                  value={cfgEmail}
+                  onChange={(e) => setCfgEmail(e.target.value)}
+                  placeholder="operador@correo.com"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-xs font-bold"
+                />
+              </div>
+
+              <div className="border-t border-slate-800 pt-2.5 space-y-2.5">
+                <span className="text-[10px] font-black text-slate-400 uppercase block">
+                  Cambiar PIN
+                </span>
+                {!onboardingForced && (
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={cfgCurrentPin}
+                    onChange={(e) => setCfgCurrentPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="PIN actual"
+                    className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                  />
+                )}
+                <div className="flex gap-2">
+                  {[4, 6].map((len) => (
+                    <button
+                      key={len}
+                      type="button"
+                      onClick={() => {
+                        setCfgPinLength(len);
+                        setCfgNewPin('');
+                        setCfgConfirmPin('');
+                      }}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
+                        cfgPinLength === len
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-slate-950 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {len} dígitos
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="password"
+                  maxLength={cfgPinLength}
+                  value={cfgNewPin}
+                  onChange={(e) => setCfgNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder={`PIN nuevo (${cfgPinLength} dígitos)`}
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                />
+                <input
+                  type="password"
+                  maxLength={cfgPinLength}
+                  value={cfgConfirmPin}
+                  onChange={(e) => setCfgConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Confirmar PIN nuevo"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest text-xs"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={cfgSaving}
+                className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {cfgSaving ? 'Guardando...' : 'Guardar configuración'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {showCloseModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-6 overflow-y-auto">
           <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-8 shadow-2xl space-y-6 my-auto">

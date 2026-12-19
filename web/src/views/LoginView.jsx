@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../services/supabase';
 import Keypad from '../components/Keypad';
+import { isObviousPin } from '../utils/pinValidation';
 import { Lock, User as UserIcon, AlertTriangle, ShieldAlert, KeyRound, Loader2, CheckCircle2 } from 'lucide-react';
 
 export default function LoginView() {
@@ -44,6 +45,104 @@ export default function LoginView() {
     keyFeedbackTimerRef.current = setTimeout(() => {
       setActiveKey(null);
     }, 140);
+  };
+
+  // Estados para recuperación de PIN vía correo (Brevo)
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1); // 1: enviar, 2: sin correo, 3: código + nuevo PIN
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotCode, setForgotCode] = useState('');
+  const [forgotPinLength, setForgotPinLength] = useState(4);
+  const [forgotNewPin, setForgotNewPin] = useState('');
+  const [forgotConfirmPin, setForgotConfirmPin] = useState('');
+
+  const expectedPinLength =
+    users.find((u) => String(u.id) === String(selectedUser))?.pin_length === 6 ? 6 : 4;
+
+  const handleSendResetCode = async () => {
+    setForgotLoading(true);
+    setForgotError('');
+    try {
+      const { data, error: fnErr } = await supabase.functions.invoke('send-pin-reset', {
+        body: { user_id: selectedUser },
+      });
+      if (fnErr) throw fnErr;
+      if (data?.no_email) {
+        setForgotStep(2);
+      } else if (data?.ok) {
+        setForgotStep(3);
+      } else {
+        throw new Error(data?.message || 'No se pudo enviar el código.');
+      }
+    } catch (err) {
+      setForgotError(err?.message || 'Error al solicitar código.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleConfirmResetWithCode = async (e) => {
+    e.preventDefault();
+    setForgotError('');
+    if (forgotCode.trim().length !== 6) {
+      setForgotError('Ingresa el código de 6 dígitos.');
+      return;
+    }
+    if (forgotNewPin.length !== forgotPinLength) {
+      setForgotError(`El nuevo PIN debe tener ${forgotPinLength} dígitos.`);
+      return;
+    }
+    if (forgotNewPin !== forgotConfirmPin) {
+      setForgotError('Los PINs no coinciden.');
+      return;
+    }
+    if (isObviousPin(forgotNewPin)) {
+      setForgotError('Elige un PIN más seguro (no uses secuencias ni dígitos repetidos).');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const { data: codeRow, error: codeErr } = await supabase
+        .from('pin_reset_codes')
+        .select('id, expires_at, used')
+        .eq('user_id', selectedUser)
+        .eq('code', forgotCode.trim())
+        .eq('used', false)
+        .gt('expires_at', nowIso)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (codeErr || !codeRow) {
+        throw new Error('Código inválido o expirado.');
+      }
+
+      const { error: updErr } = await supabase
+        .from('usuarios_app')
+        .update({
+          pin: forgotNewPin,
+          pin_length: forgotPinLength,
+          require_onboarding: false,
+        })
+        .eq('id', selectedUser);
+      if (updErr) throw updErr;
+
+      await supabase
+        .from('pin_reset_codes')
+        .update({ used: true })
+        .eq('id', codeRow.id);
+
+      setShowForgotModal(false);
+      setPin('');
+      await fetchUsers();
+      setError('');
+    } catch (err) {
+      setForgotError(err?.message || 'Error al restablecer PIN.');
+    } finally {
+      setForgotLoading(false);
+    }
   };
 
   // Puente directo de teclado físico (0-9 / Numpad, Backspace, Enter, Escape) hacia el Keypad virtual
@@ -128,7 +227,7 @@ export default function LoginView() {
       setLoading(true);
       const { data, error } = await supabase
         .from('usuarios_app')
-        .select('id, nombre, rol, activo')
+        .select('id, nombre, rol, activo, pin_length')
         .order('nombre', { ascending: true });
 
       if (error) throw error;
@@ -145,12 +244,12 @@ export default function LoginView() {
   };
 
   const handleDigitPress = (digit) => {
-    if (pin.length < 4) {
+    if (pin.length < expectedPinLength) {
       const nextPin = pin + digit;
       setPin(nextPin);
       setError('');
       setSessionConflictUser(null);
-      if (nextPin.length === 4) {
+      if (nextPin.length === expectedPinLength) {
         submitLogin(selectedUser, nextPin);
       }
     }
@@ -171,8 +270,8 @@ export default function LoginView() {
   const handleLoginSubmit = (e) => {
     if (e) e.preventDefault();
     if (verifying || forcingOverride) return;
-    if (pin.length !== 4) {
-      setError('Ingresa el PIN de 4 dígitos para continuar.');
+    if (pin.length !== expectedPinLength) {
+      setError(`Ingresa el PIN de ${expectedPinLength} dígitos para continuar.`);
       return;
     }
     submitLogin(selectedUser, pin);
@@ -420,12 +519,146 @@ export default function LoginView() {
                   activeKey={activeKey}
                 />
               </div>
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  disabled={!selectedUser}
+                  onClick={() => {
+                    setShowForgotModal(true);
+                    setForgotStep(1);
+                    setForgotError('');
+                    setForgotCode('');
+                    setForgotNewPin('');
+                    setForgotConfirmPin('');
+                  }}
+                  className="text-xs font-bold text-sky-400 hover:text-sky-300 underline cursor-pointer disabled:opacity-40"
+                >
+                  ¿Olvidaste tu PIN?
+                </button>
+              </div>
             </form>
           )}
         </div>
       </div>
 
       {/* Modal Obligatorio: Establecer Nuevo PIN */}
+      {showForgotModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                Recuperar PIN
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowForgotModal(false)}
+                className="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            {forgotError && (
+              <div className="bg-red-950/70 border border-red-500/60 text-red-200 text-xs p-2.5 rounded-xl font-bold">
+                {forgotError}
+              </div>
+            )}
+
+            {forgotStep === 1 && (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-300">
+                  Enviaremos un código de 6 dígitos al correo registrado para tu usuario.
+                </p>
+                <button
+                  type="button"
+                  disabled={forgotLoading}
+                  onClick={handleSendResetCode}
+                  className="w-full py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {forgotLoading ? 'Enviando...' : 'Enviar código a mi correo'}
+                </button>
+              </div>
+            )}
+
+            {forgotStep === 2 && (
+              <div className="space-y-3">
+                <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-500/40 p-3 rounded-xl font-bold">
+                  No tienes un correo registrado. Solicita al administrador o supervisor que restablezca tu PIN.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowForgotModal(false)}
+                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Entendido
+                </button>
+              </div>
+            )}
+
+            {forgotStep === 3 && (
+              <form onSubmit={handleConfirmResetWithCode} className="space-y-3">
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase block mb-1">
+                    Código de 6 dígitos
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={forgotCode}
+                    onChange={(e) => setForgotCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  {[4, 6].map((len) => (
+                    <button
+                      key={len}
+                      type="button"
+                      onClick={() => {
+                        setForgotPinLength(len);
+                        setForgotNewPin('');
+                        setForgotConfirmPin('');
+                      }}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
+                        forgotPinLength === len
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-slate-950 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {len} dígitos
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="password"
+                  maxLength={forgotPinLength}
+                  value={forgotNewPin}
+                  onChange={(e) => setForgotNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder={`Nuevo PIN (${forgotPinLength} dígitos)`}
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest"
+                />
+                <input
+                  type="password"
+                  maxLength={forgotPinLength}
+                  value={forgotConfirmPin}
+                  onChange={(e) => setForgotConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Confirmar nuevo PIN"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 p-2.5 text-center font-mono font-bold tracking-widest"
+                />
+                <button
+                  type="submit"
+                  disabled={forgotLoading}
+                  className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {forgotLoading ? 'Guardando...' : 'Restablecer PIN'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
       {showPinResetModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-amber-500/40 rounded-3xl p-6 max-w-sm w-full shadow-2xl space-y-5">
