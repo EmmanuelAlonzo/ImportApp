@@ -317,7 +317,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
     setActiveCrossCode(null);
     setSelectedColada("");
 
-    fetchDiameterCatalog(true);
+    fetchDiameterCatalog(false);
     fetchCrossColadas();
   }, [selectedDiam]);
 

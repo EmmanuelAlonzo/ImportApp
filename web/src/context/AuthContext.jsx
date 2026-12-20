@@ -59,7 +59,7 @@ export const releaseStaleReservations = async () => {
     }
 };
 
-const releaseSessionAndCoilsKeepalive = (userId, opId) => {
+const releaseSessionAndCoilsKeepalive = (userId, opId, expectedToken, skipUserClear = false) => {
     const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL;
     const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
     if (!supabaseUrl || !supabaseAnonKey) return;
@@ -85,10 +85,10 @@ const releaseSessionAndCoilsKeepalive = (userId, opId) => {
         } catch (e) {}
     }
 
-    if (userId) {
+    if (userId && !skipUserClear && expectedToken) {
         try {
             fetch(
-                `${supabaseUrl}/rest/v1/usuarios_app?id=eq.${encodeURIComponent(String(userId))}`,
+                `${supabaseUrl}/rest/v1/usuarios_app?id=eq.${encodeURIComponent(String(userId))}&session_token=eq.${encodeURIComponent(String(expectedToken))}`,
                 {
                     method: 'PATCH',
                     keepalive: true,
@@ -455,6 +455,7 @@ export const AuthProvider = ({ children }) => {
         const forceRemoteLogout = () => {
             if (kickingRef.current) return;
             kickingRef.current = true;
+            releaseSessionAndCoilsKeepalive(user.id, getOperatorId(user), null, true);
             try {
                 sessionStorage.removeItem('session_token');
                 sessionStorage.removeItem('@user_session');
@@ -535,7 +536,8 @@ export const AuthProvider = ({ children }) => {
     useEffect(() => {
         if (!user?.id) return;
         const handleUnload = () => {
-            releaseSessionAndCoilsKeepalive(user.id, operatorId);
+            const token = currentTokenRef.current || sessionStorage.getItem('session_token');
+            releaseSessionAndCoilsKeepalive(user.id, operatorId, token, kickingRef.current);
         };
         window.addEventListener('pagehide', handleUnload);
         window.addEventListener('beforeunload', handleUnload);
