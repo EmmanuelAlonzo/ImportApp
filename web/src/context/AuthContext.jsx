@@ -110,6 +110,7 @@ export const AuthProvider = ({ children }) => {
         typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('session_token') : null
     );
     const validationVersionRef = useRef(0);
+    const lastLoginAtRef = useRef(0);
 
     useEffect(() => {
         // Asegurar que el ID de terminal esté inicializado en localStorage
@@ -211,6 +212,12 @@ export const AuthProvider = ({ children }) => {
                 ? crypto.randomUUID()
                 : 'sess_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
 
+            currentTokenRef.current = newToken;
+            sessionStorage.setItem('session_token', newToken);
+            validationVersionRef.current += 1;
+            lastLoginAtRef.current = Date.now();
+            kickingRef.current = false;
+
             try {
                 await supabase
                     .from('usuarios_app')
@@ -248,6 +255,12 @@ export const AuthProvider = ({ children }) => {
             const newToken = (typeof crypto !== 'undefined' && crypto.randomUUID)
                 ? crypto.randomUUID()
                 : 'sess_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
+
+            currentTokenRef.current = newToken;
+            sessionStorage.setItem('session_token', newToken);
+            validationVersionRef.current += 1;
+            lastLoginAtRef.current = Date.now();
+            kickingRef.current = false;
 
             // 1. Invocar RPC force_session_override
             let rpcSuccess = false;
@@ -459,6 +472,7 @@ export const AuthProvider = ({ children }) => {
         };
 
         const validateActiveSession = async () => {
+            if (Date.now() - lastLoginAtRef.current < 3000) return;
             const expectedToken = currentTokenRef.current || sessionStorage.getItem('session_token');
             if (!expectedToken) return;
             const reqVersion = ++validationVersionRef.current;
@@ -496,6 +510,7 @@ export const AuthProvider = ({ children }) => {
                     filter: `id=eq.${user.id}`,
                 },
                 (payload) => {
+                    if (Date.now() - lastLoginAtRef.current < 3000) return;
                     const remoteToken = payload.new?.session_token;
                     const activeToken = currentTokenRef.current || sessionStorage.getItem('session_token');
                     if (remoteToken && activeToken && remoteToken !== activeToken) {
