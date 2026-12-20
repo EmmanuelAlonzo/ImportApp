@@ -752,7 +752,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-1.5 sm:space-y-2.5">
       {/* Selector exclusivo de Coladas Existentes */}
       <div
         onKeyDown={(e) => {
@@ -760,7 +760,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             handleSelectColada("");
           }
         }}
-        className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 sm:p-3 shadow-xl space-y-2"
+        className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2 sm:p-3 shadow-xl space-y-1.5 sm:space-y-2"
       >
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-2">
@@ -1099,7 +1099,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             )}
           </div>
 
-          <div className="px-4 sm:px-5 py-3.5 bg-slate-900/60 border-t border-slate-800">
+          <div className="px-2.5 sm:px-5 py-2 sm:py-3.5 bg-slate-900/60 border-t border-slate-800">
             <ObservationSelector
               value={observacion}
               onChange={setObservacion}
@@ -1107,7 +1107,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             />
           </div>
 
-          <div className="p-4 sm:p-5 bg-slate-950 border-t border-slate-800">
+          <div className="p-2.5 sm:p-5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:pb-5 bg-slate-950 border-t border-slate-800">
             <button
               type="button"
               onClick={handleVerify}

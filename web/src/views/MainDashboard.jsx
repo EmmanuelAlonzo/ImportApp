@@ -1068,9 +1068,9 @@ export default function MainDashboard() {
           </div>
         )}
         {activeView === 'verification' && !isOutOfShift && (
-          <div className="space-y-4 sm:space-y-6 flex-1 flex flex-col justify-start max-w-full">
+          <div className="space-y-2 sm:space-y-6 flex-1 flex flex-col justify-start max-w-full">
             {/* Selector de Modos (Tabs) fijo arriba al hacer scroll */}
-            <div className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 py-1.5 -mx-3 sm:-mx-6 px-3 sm:px-6">
+            <div className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 py-1 sm:py-1.5 -mx-3 sm:-mx-6 px-3 sm:px-6">
               <div className={`bg-slate-950 p-1 rounded-2xl border border-slate-850 grid ${mode1Enabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 sm:gap-2 shadow-inner transition-opacity ${
                 !importacionActiva ? 'opacity-40 pointer-events-none select-none' : ''
               }`}>
@@ -1149,7 +1149,7 @@ export default function MainDashboard() {
             ) : (
               <>
                 {/* Selector de Diámetro Activo */}
-                <div className="space-y-2 sm:space-y-3 max-w-full">
+                <div className="space-y-1 sm:space-y-3 max-w-full">
                   <div className="flex justify-between items-center">
                     <h2 className="text-xs font-bold text-slate-400 tracking-widest uppercase flex items-center">
                       <Layers className="w-4 h-4 mr-2 text-sky-400" />
@@ -1175,7 +1175,7 @@ export default function MainDashboard() {
                       value={selectedDiam}
                       onChange={(e) => handleDiamChange(e.target.value)}
                       disabled={loadingDiams}
-                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-2.5 font-bold text-xs sm:text-sm focus:border-sky-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 transition cursor-pointer disabled:opacity-50"
+                      className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-2 sm:p-2.5 font-bold text-xs sm:text-sm focus:border-sky-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 transition cursor-pointer disabled:opacity-50"
                     >
                       {diameters.map((d) => (
                         <option key={d} value={d}>
