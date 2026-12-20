@@ -750,7 +750,7 @@ export default function MainDashboard() {
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans max-w-full overflow-x-clip">
       {/* Header Turno - Responsive PC y Android */}
-      <header className="bg-slate-950 px-3 sm:px-6 pt-3.5 pb-4 sm:pt-4 sm:pb-5 border-b-2 border-red-600 shadow-lg sticky top-0 z-40 max-w-full">
+      <header className="bg-slate-950 px-3 sm:px-6 pt-3.5 pb-4 sm:pt-4 sm:pb-5 border-b-2 border-red-600 shadow-lg max-w-full">
         <div className="max-w-5xl mx-auto flex flex-col gap-3">
           {/* Fila 1: Identificación del operario y Botones de Acción */}
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -1069,10 +1069,11 @@ export default function MainDashboard() {
         )}
         {activeView === 'verification' && !isOutOfShift && (
           <div className="space-y-4 sm:space-y-6 flex-1 flex flex-col justify-start max-w-full">
-            {/* Selector de Modos (Tabs) con liberación atómica */}
-            <div className={`relative z-10 bg-slate-950 p-1 rounded-2xl border border-slate-850 grid ${mode1Enabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 sm:gap-2 shadow-inner transition-opacity ${
-              !importacionActiva ? 'opacity-40 pointer-events-none select-none' : ''
-            }`}>
+            {/* Selector de Modos (Tabs) fijo arriba al hacer scroll */}
+            <div className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 py-1.5 -mx-3 sm:-mx-6 px-3 sm:px-6">
+              <div className={`bg-slate-950 p-1 rounded-2xl border border-slate-850 grid ${mode1Enabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 sm:gap-2 shadow-inner transition-opacity ${
+                !importacionActiva ? 'opacity-40 pointer-events-none select-none' : ''
+              }`}>
               {mode1Enabled && (
                 <button
                   type="button"
@@ -1116,6 +1117,7 @@ export default function MainDashboard() {
                 <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="truncate">Sin etiqueta</span>
               </button>
+            </div>
             </div>
 
             {!importacionActiva ? (

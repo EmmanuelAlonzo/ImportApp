@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   CalendarClock,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Database,
   ExternalLink,
   Eye,
@@ -65,6 +67,25 @@ export default function AdminDashboardView() {
     }
   });
   const [requireOnboardingGlobal, setRequireOnboardingGlobal] = useState(false);
+  const [copiedServiceEmail, setCopiedServiceEmail] = useState(false);
+  const SERVICE_ACCOUNT_EMAIL = "importapp-sync@importapp-492405.iam.gserviceaccount.com";
+
+  const handleCopyServiceEmail = async () => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(SERVICE_ACCOUNT_EMAIL);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = SERVICE_ACCOUNT_EMAIL;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedServiceEmail(true);
+      setTimeout(() => setCopiedServiceEmail(false), 2000);
+    } catch {}
+  };
 
   useEffect(() => {
     const fetchMode1Config = async () => {
@@ -1143,6 +1164,42 @@ export default function AdminDashboardView() {
                       <span className="hidden sm:inline">GUARDAR</span>
                     </button>
                   </div>
+                  <div className="pt-2 border-t border-slate-700/70 space-y-1.5">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
+                      Cuenta de servicio (compartir en Google Sheets)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={SERVICE_ACCOUNT_EMAIL}
+                        onClick={(e) => e.target.select()}
+                        className="flex-1 min-w-0 bg-slate-950 text-slate-300 text-xs rounded-xl border border-slate-800 p-2.5 font-mono focus:outline-none select-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyServiceEmail}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold tracking-wider transition flex items-center space-x-1.5 shrink-0 cursor-pointer border ${
+                          copiedServiceEmail
+                            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                            : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+                        }`}
+                        title="Copiar correo de cuenta de servicio"
+                      >
+                        {copiedServiceEmail ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-700/70 flex items-center justify-between gap-3">
@@ -1167,6 +1224,42 @@ export default function AdminDashboardView() {
                   >
                     {mode1Enabled ? "ACTIVADO" : "DESACTIVADO"}
                   </button>
+                  <div className="pt-2 border-t border-slate-700/70 space-y-1.5">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
+                      Cuenta de servicio (compartir en Google Sheets)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={SERVICE_ACCOUNT_EMAIL}
+                        onClick={(e) => e.target.select()}
+                        className="flex-1 min-w-0 bg-slate-950 text-slate-300 text-xs rounded-xl border border-slate-800 p-2.5 font-mono focus:outline-none select-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyServiceEmail}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold tracking-wider transition flex items-center space-x-1.5 shrink-0 cursor-pointer border ${
+                          copiedServiceEmail
+                            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                            : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+                        }`}
+                        title="Copiar correo de cuenta de servicio"
+                      >
+                        {copiedServiceEmail ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-700/70 flex items-center justify-between gap-3">
