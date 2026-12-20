@@ -503,40 +503,7 @@ export default function MainDashboard() {
     };
   }, [user?.id]);
 
-  // Suscripción Realtime a usuarios_app para control de sesión única y desalojo automático
-  useEffect(() => {
-    if (!user?.id) return;
-    let isEvicted = false;
-
-    const userChannel = supabase
-      .channel(`user_session_${user.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'usuarios_app',
-          filter: `id=eq.${user.id}`,
-        },
-        (payload) => {
-          if (isEvicted) return;
-          const currentToken = sessionStorage.getItem('session_token');
-          const updatedToken = payload.new?.session_token;
-
-          // Si session_token cambia o pasa a null desde otro equipo y difiere del token local
-          if (currentToken && updatedToken !== currentToken) {
-            isEvicted = true;
-            alert('Tu sesión fue transferida a otro dispositivo');
-            logout();
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(userChannel);
-    };
-  }, [user?.id, logout]);
+  // La validación de sesión única se centraliza en AuthContext.jsx
 
   // Refrescar diámetros automáticamente al navegar a la vista de verificación
   useEffect(() => {
