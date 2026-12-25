@@ -132,6 +132,23 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
         return;
       }
 
+      // Normalizar código temporal corto: S-DA-001 para drawing, S-[medida]-001 para calibres
+      const measureTag = String(selectedDiam || '').toLowerCase().includes('drawing')
+        ? 'DA'
+        : (String(selectedDiam || '').replace(/\D/g, '') || '00');
+      const seqMatch = String(newRoll.codigo_temporal || '').match(/(\d+)$/);
+      const seqNum = seqMatch ? seqMatch[1].padStart(3, '0') : '001';
+      const shortCode = `S-${measureTag}-${seqNum}`;
+      if (shortCode !== newRoll.codigo_temporal) {
+        try {
+          await supabase
+            .from('rollos_sin_etiqueta')
+            .update({ codigo_temporal: shortCode })
+            .eq('id', newRoll.id);
+          newRoll = { ...newRoll, codigo_temporal: shortCode };
+        } catch {}
+      }
+
       // Guardar observación inmediatamente sobre el registro recién creado cuando no sea null
       if (cleanObs !== null && newRoll.id) {
         const { data: updatedRoll, error: obsError } = await supabase

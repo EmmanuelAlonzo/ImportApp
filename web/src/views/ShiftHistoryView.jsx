@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../services/supabase';
 import { sheetSyncService } from '../services/sheetSyncService';
 import {
@@ -112,22 +112,32 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       const windowStart = getShiftWindowStart(userShifts, timeScope);
       const sinceIso = windowStart.toISOString();
 
-      // 2. Consultar verificaciones realizadas por el usuario en la ventana de turno
-      const { data: verifData, error: verifErr } = await supabase
+      // 2. Consultar verificaciones realizadas en la ventana de turno (o todas si está en alcance amplio)
+      let verifQuery = supabase
         .from('registros_importacion')
         .select('id, lote, coil, colada, sae, sku, peso, sheet_name, row_number, is_verified, verified_by, verified_at, last_sync, verification_mode, observacion, codigo_temporal_origen')
-        .eq('is_verified', true)
-        .gte('verified_at', sinceIso)
+        .eq('is_verified', true);
+
+      if (timeScope === 'SHIFT') {
+        verifQuery = verifQuery.gte('verified_at', sinceIso);
+      }
+
+      const { data: verifData, error: verifErr } = await verifQuery
         .order('verified_at', { ascending: false })
         .limit(500);
 
       if (verifErr) throw verifErr;
 
+      const canViewAll = ['verificador', 'digitador', 'supervisor', 'admin'].includes(
+        String(user?.rol || '').toLowerCase().trim()
+      );
       const normalizedIds = new Set(operatorIdentifiers.map((v) => v.toLowerCase()));
-      const myVerifications = (verifData || []).filter((r) => {
-        const vb = String(r.verified_by || '').trim().toLowerCase();
-        return vb && normalizedIds.has(vb);
-      });
+      const myVerifications = canViewAll
+        ? (verifData || [])
+        : (verifData || []).filter((r) => {
+            const vb = String(r.verified_by || '').trim().toLowerCase();
+            return vb && normalizedIds.has(vb);
+          });
 
       // 3. Consultar rollos sin etiqueta registrados o conciliados por el usuario
       const { data: rollosData, error: rollosErr } = await supabase
@@ -159,6 +169,13 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
 
   useEffect(() => {
     fetchShiftData();
+    const onSyncComplete = () => {
+      fetchShiftData();
+    };
+    window.addEventListener('sheet-sync-complete', onSyncComplete);
+    return () => {
+      window.removeEventListener('sheet-sync-complete', onSyncComplete);
+    };
   }, [user?.id, timeScope]);
 
   // Suscripción en tiempo real + cola de sincronización
@@ -317,25 +334,150 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
   };
 
   const handleEditRecord = async (item) => {
-    if (item.kind !== 'VERIFICATION') return;
     const count = getModCount(item);
-    if (count >= MAX_MODIFICATIONS) {
+    const isPrivilegedRole = ['admin', 'administrador', 'supervisor', 'digitador', 'verificador'].includes(
+      String(user?.rol || '').toLowerCase().trim()
+    );
+    if (!isPrivilegedRole && count >= MAX_MODIFICATIONS) {
       setError(`Se agotaron las ${MAX_MODIFICATIONS} oportunidades de modificación para este registro.`);
       return;
     }
-    const currentColada = String(item.raw?.colada || '').trim();
-    const newColada = window.prompt('Editar Colada (deja igual o ingresa nueva colada):', currentColada);
-    if (newColada === null) return;
-    const trimmed = newColada.trim();
-    if (!trimmed || trimmed === currentColada) return;
+
+    if (item.kind === 'NO_LABEL') {
+      const currentColada = String(item.raw?.colada || '').trim();
+      const currentPeso = String(item.raw?.peso_patio ?? item.peso ?? '').trim();
+      const newColada = window.prompt('Nueva Colada:', currentColada);
+      if (newColada === null) return;
+      const newPeso = window.prompt('Peso Patio KG (deja igual si no cambia):', currentPeso);
+      if (newPeso === null) return;
+
+      const trimmedColada = newColada.trim();
+      const trimmedPeso = newPeso.trim() || currentPeso;
+      if (!trimmedColada && trimmedPeso === currentPeso) return;
+
+      const nextCount = count + 1;
+      try {
+        // 1. Liberar matched_registro_id anterior si existía
+        if (item.raw?.matched_registro_id) {
+          const { data: prevRow } = await supabase
+            .from('registros_importacion')
+            .select('id, lote, coil, row_number, sheet_name, spreadsheet_id')
+            .eq('id', item.raw.matched_registro_id)
+            .maybeSingle();
+
+          await supabase
+            .from('registros_importacion')
+            .update({
+              is_verified: false,
+              verified_by: null,
+              verified_at: null,
+              reserved_by: null,
+              reserved_at: null,
+              observacion: null,
+              last_sync: null,
+            })
+            .eq('id', item.raw.matched_registro_id);
+
+          if (prevRow) {
+            sheetSyncService.addToQueue({
+              ...prevRow,
+              is_verified: false,
+              verified_by: '',
+              verified_at: '',
+              observacion: '',
+            });
+          }
+        }
+
+        // 2. Buscar y apartar un nuevo lote disponible para la nueva colada
+        let newMatchedId = null;
+        let newMatchedRow = null;
+        if (trimmedColada) {
+          const { data: avail } = await supabase
+            .from('registros_importacion')
+            .select('*')
+            .eq('sheet_name', item.raw?.sheet_name || item.calibre)
+            .eq('colada', trimmedColada)
+            .or('is_verified.is.null,is_verified.eq.false')
+            .is('reserved_by', null)
+            .order('row_number', { ascending: true, nullsFirst: false })
+            .order('id', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+          if (avail) {
+            const nowIso = new Date().toISOString();
+            const opName = user?.nombre || String(operatorId || '');
+            await supabase
+              .from('registros_importacion')
+              .update({
+                is_verified: true,
+                verified_by: opName,
+                verified_at: nowIso,
+                reserved_by: null,
+                reserved_at: null,
+              })
+              .eq('id', avail.id);
+            newMatchedId = avail.id;
+            newMatchedRow = { ...avail, is_verified: true, verified_by: opName, verified_at: nowIso };
+          }
+        }
+
+        // 3. Actualizar rollos_sin_etiqueta
+        const { data: updData, error: updErr } = await supabase
+          .from('rollos_sin_etiqueta')
+          .update({
+            peso_patio: trimmedPeso ? Number(trimmedPeso) : null,
+            matched_registro_id: newMatchedId,
+            status: newMatchedId ? 'conciliado' : 'pendiente',
+          })
+          .eq('id', item.id)
+          .select('id');
+        if (updErr) throw updErr;
+        if (!updData || updData.length === 0) {
+          throw new Error('No se pudo actualizar el registro en rollos_sin_etiqueta (0 filas).');
+        }
+
+        if (newMatchedRow) {
+          sheetSyncService.addToQueue(newMatchedRow);
+        }
+
+        await persistModCount(item, nextCount);
+        await fetchShiftData();
+      } catch (err) {
+        setError('Error al modificar registro: ' + err.message);
+      }
+      return;
+    }
+
+    const currentLote = String(item.raw?.lote || '').trim();
+    const currentPeso = String(item.raw?.peso || '').trim();
+    const newLote = window.prompt('Editar Lote (deja igual si no cambia):', currentLote);
+    if (newLote === null) return;
+    const newPeso = window.prompt('Editar Peso KG (deja igual si no cambia):', currentPeso);
+    if (newPeso === null) return;
+    const reason = window.prompt('Motivo de la modificación:', 'Corrección de captura') || 'Corrección de captura';
+
+    const trimmedLote = newLote.trim() || currentLote;
+    const trimmedPeso = newPeso.trim() || currentPeso;
+    if (trimmedLote === currentLote && trimmedPeso === currentPeso) return;
 
     const nextCount = count + 1;
     try {
-      const { error: updErr } = await supabase
+      const { data: updData, error: updErr } = await supabase
         .from('registros_importacion')
-        .update({ colada: trimmed })
-        .eq('id', item.id);
+        .update({
+          lote: trimmedLote,
+          peso: trimmedPeso ? Number(trimmedPeso) : null,
+          edited_by: user?.nombre || String(operatorId || ''),
+          edit_reason: reason,
+        })
+        .eq('id', item.id)
+        .select('id');
       if (updErr) throw updErr;
+      if (!updData || updData.length === 0) {
+        throw new Error('No se pudo actualizar el registro en registros_importacion (0 filas).');
+      }
       await persistModCount(item, nextCount);
       await fetchShiftData();
     } catch (err) {
@@ -344,33 +486,139 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
   };
 
   const handleDeleteRecord = async (item) => {
-    if (item.kind !== 'VERIFICATION') return;
     const count = getModCount(item);
-    if (count >= MAX_MODIFICATIONS) {
+    const isPrivilegedRole = ['admin', 'administrador', 'supervisor', 'digitador', 'verificador'].includes(
+      String(user?.rol || '').toLowerCase().trim()
+    );
+    if (!isPrivilegedRole && count >= MAX_MODIFICATIONS) {
       setError(`Se agotaron las ${MAX_MODIFICATIONS} oportunidades de modificación para este registro.`);
       return;
     }
-    if (!window.confirm('¿Eliminar esta verificación y liberar la colada para que vuelva a estar disponible?')) {
+    if (!window.confirm('¿Eliminar esta verificación y liberar el registro para que vuelva a estar disponible?')) {
       return;
     }
     const nextCount = count + 1;
     try {
-      const { error: delErr } = await supabase
-        .from('registros_importacion')
-        .update({
+      if (item.kind === 'NO_LABEL') {
+        sheetSyncService.removeFromQueue({
+          id: item.id,
+          codigo_temporal: item.tempCode || item.raw?.codigo_temporal,
+        });
+        if (item.raw?.matched_registro_id) {
+          sheetSyncService.removeFromQueue({ id: item.raw.matched_registro_id });
+          const { data: prevRow } = await supabase
+            .from('registros_importacion')
+            .select('id, lote, coil, row_number, sheet_name, spreadsheet_id')
+            .eq('id', item.raw.matched_registro_id)
+            .maybeSingle();
+
+          await supabase
+            .from('registros_importacion')
+            .update({
+              is_verified: false,
+              verified_by: null,
+              verified_at: null,
+              reserved_by: null,
+              reserved_at: null,
+              observacion: null,
+              last_sync: null,
+            })
+            .eq('id', item.raw.matched_registro_id);
+
+          if (prevRow) {
+            sheetSyncService.addToQueue({
+              ...prevRow,
+              is_verified: false,
+              verified_by: '',
+              verified_at: '',
+              observacion: '',
+            });
+          }
+        } else {
+          sheetSyncService.addToQueue({
+            id: item.id,
+            sheet_name: item.raw?.sheet_name || item.calibre,
+            codigo_temporal: item.tempCode || item.raw?.codigo_temporal,
+            is_verified: false,
+            verified_by: '',
+            verified_at: '',
+            observacion: '',
+          });
+        }
+        const { data: delData, error: delErr } = await supabase
+          .from('rollos_sin_etiqueta')
+          .delete()
+          .eq('id', item.id)
+          .select('id');
+        if (delErr) throw delErr;
+        if (!delData || delData.length === 0) {
+          throw new Error('No se pudo eliminar el registro en rollos_sin_etiqueta (0 filas).');
+        }
+        setNoLabelRolls((prev) => prev.filter((r) => r.id !== item.id));
+      } else {
+        sheetSyncService.removeFromQueue({ id: item.id });
+        const { data: delData, error: delErr } = await supabase
+          .from('registros_importacion')
+          .update({
+            is_verified: false,
+            verified_by: null,
+            verified_at: null,
+            reserved_by: null,
+            reserved_at: null,
+            observacion: null,
+            last_sync: null,
+          })
+          .eq('id', item.id)
+          .select('id, lote, coil, row_number, sheet_name, spreadsheet_id');
+        if (delErr) throw delErr;
+        if (!delData || delData.length === 0) {
+          throw new Error('No se pudo liberar el registro en registros_importacion (0 filas).');
+        }
+        setVerifications((prev) => prev.filter((r) => r.id !== item.id));
+        const uncheckPayload = {
+          id: delData[0].id,
+          lote: delData[0].lote,
+          coil: delData[0].coil,
+          row_number: delData[0].row_number,
+          sheet_name: delData[0].sheet_name,
+          spreadsheet_id: delData[0].spreadsheet_id || localStorage.getItem('active_spreadsheet_id') || null,
           is_verified: false,
-          verified_by: null,
-          verified_at: null,
-          reserved_by: null,
-          reserved_at: null,
-          observacion: null,
-        })
-        .eq('id', item.id);
-      if (delErr) throw delErr;
+          verified_by: '',
+          verified_at: '',
+          observacion: '',
+        };
+        try {
+          const { error: fnErr } = await supabase.functions.invoke('write-verification', {
+            body: { records: [uncheckPayload] },
+          });
+          if (fnErr) throw fnErr;
+        } catch {
+          sheetSyncService.addToQueue(uncheckPayload);
+        }
+        window.dispatchEvent(new CustomEvent('metrics-refresh'));
+      }
       await persistModCount(item, nextCount);
       await fetchShiftData();
     } catch (err) {
       setError('Error al liberar registro: ' + err.message);
+    }
+  };
+
+  const [longPressItem, setLongPressItem] = useState(null);
+  const longPressTimerRef = useRef(null);
+
+  const startLongPress = (item) => {
+    if (item.kind !== 'VERIFICATION') return;
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      setLongPressItem(item);
+    }, 3000);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
   };
 
@@ -441,18 +689,6 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
               Últimas 24h
             </button>
           </div>
-
-          {(stats.pendingSyncCount > 0 || queueLength > 0) && (
-            <button
-              type="button"
-              onClick={handleManualFlush}
-              disabled={syncingNow}
-              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {syncingNow ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-              <span>Sincronizar ({Math.max(stats.pendingSyncCount, queueLength)})</span>
-            </button>
-          )}
 
           <button
             type="button"
@@ -587,6 +823,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
                     <th className="p-4 text-right">Peso</th>
                     <th className="p-4">Observación</th>
                     <th className="p-4 text-right">Estado Sync</th>
+                    <th className="p-4 text-right hidden md:table-cell">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-700/50">
@@ -660,20 +897,27 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
                             Sin conciliar
                           </span>
                         )}
-                        {item.kind === 'VERIFICATION' && (() => {
+                      </td>
+                      <td className="p-4 text-right hidden md:table-cell whitespace-nowrap">
+                        {(() => {
+                          const isPrivilegedRole = ['admin', 'administrador', 'supervisor', 'digitador', 'verificador'].includes(
+                            String(user?.rol || '').toLowerCase().trim()
+                          );
                           const used = getModCount(item);
-                          const exhausted = used >= MAX_MODIFICATIONS;
+                          const exhausted = !isPrivilegedRole && used >= MAX_MODIFICATIONS;
                           return (
-                            <div className="mt-1.5 flex items-center justify-end gap-1.5">
-                              <span className="text-[9px] font-mono text-slate-400">
-                                {used}/{MAX_MODIFICATIONS}
-                              </span>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {!isPrivilegedRole && (
+                                <span className="text-[10px] font-mono text-slate-400">
+                                  {used}/{MAX_MODIFICATIONS}
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 disabled={exhausted}
                                 onClick={() => handleEditRecord(item)}
-                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 disabled:opacity-40 cursor-pointer"
-                                title={exhausted ? 'Límite de 10 modificaciones alcanzado' : 'Editar colada'}
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 disabled:opacity-40 cursor-pointer"
+                                title={exhausted ? 'Límite de 10 acciones alcanzado. Escala con Verificador o Supervisor.' : 'Editar lote o peso'}
                               >
                                 Editar
                               </button>
@@ -681,10 +925,10 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
                                 type="button"
                                 disabled={exhausted}
                                 onClick={() => handleDeleteRecord(item)}
-                                className="px-2 py-0.5 rounded bg-red-950/70 hover:bg-red-900/70 text-[10px] font-bold text-red-300 disabled:opacity-40 cursor-pointer"
-                                title={exhausted ? 'Límite de 10 modificaciones alcanzado' : 'Eliminar y liberar colada'}
+                                className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/70 text-[10px] font-bold text-rose-300 disabled:opacity-40 cursor-pointer"
+                                title={exhausted ? 'Límite de 10 acciones alcanzado. Escala con Verificador o Supervisor.' : 'Eliminar y liberar'}
                               >
-                                Liberar
+                                Eliminar
                               </button>
                             </div>
                           );
@@ -699,7 +943,14 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
             {/* Vista Móvil / Android (Tarjetas legibles) */}
             <div className="md:hidden divide-y divide-slate-700/60 max-h-[65vh] overflow-y-auto">
               {filteredItems.map((item) => (
-                <div key={item.uid} className="p-4 space-y-2">
+                <div
+                  key={item.uid}
+                  onPointerDown={() => startLongPress(item)}
+                  onPointerUp={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  className="p-4 space-y-2 select-none"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -758,6 +1009,55 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
           </>
         )}
       </div>
+      {longPressItem && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
+            <h3 className="text-sm font-black text-white uppercase tracking-wider">
+              Acción sobre Registro
+            </h3>
+            <p className="text-xs text-slate-300">
+              {longPressItem.title} · Usadas: {getModCount(longPressItem)}/{MAX_MODIFICATIONS}
+            </p>
+            {getModCount(longPressItem) >= MAX_MODIFICATIONS ? (
+              <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-500/40 p-3 rounded-xl font-bold">
+                Se alcanzó el límite de 10 acciones. Escala con un Verificador o Supervisor.
+              </p>
+            ) : (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = longPressItem;
+                    setLongPressItem(null);
+                    handleEditRecord(target);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black uppercase cursor-pointer"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = longPressItem;
+                    setLongPressItem(null);
+                    handleDeleteRecord(target);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase cursor-pointer"
+                >
+                  Eliminar
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setLongPressItem(null)}
+              className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

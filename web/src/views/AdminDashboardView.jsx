@@ -67,6 +67,8 @@ export default function AdminDashboardView() {
     }
   });
   const [requireOnboardingGlobal, setRequireOnboardingGlobal] = useState(false);
+  const [crossShipEnabled, setCrossShipEnabled] = useState(false);
+  const [crossShipSheetId, setCrossShipSheetId] = useState("");
   const [copiedServiceEmail, setCopiedServiceEmail] = useState(false);
   const SERVICE_ACCOUNT_EMAIL = "importapp-sync@importapp-492405.iam.gserviceaccount.com";
 
@@ -110,10 +112,55 @@ export default function AdminDashboardView() {
         if (onbData && onbData.value !== undefined && onbData.value !== null) {
           setRequireOnboardingGlobal(onbData.value === true || onbData.value === "true");
         }
+        const { data: csEn } = await supabase
+          .from("app_config")
+          .select("value")
+          .eq("key", "cross_ship_enabled")
+          .maybeSingle();
+        if (csEn && csEn.value !== undefined) {
+          setCrossShipEnabled(csEn.value === true || csEn.value === "true");
+        }
+        const { data: csId } = await supabase
+          .from("app_config")
+          .select("value")
+          .eq("key", "cross_ship_spreadsheet_id")
+          .maybeSingle();
+        if (csId && csId.value) {
+          setCrossShipSheetId(String(csId.value));
+        }
       } catch {}
     };
     fetchMode1Config();
   }, []);
+
+  const handleToggleCrossShip = async () => {
+    const nextVal = !crossShipEnabled;
+    setCrossShipEnabled(nextVal);
+    try {
+      await supabase.from("app_config").upsert(
+        {
+          key: "cross_ship_enabled",
+          value: nextVal ? "true" : "false",
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+    } catch {}
+  };
+
+  const handleSaveCrossShipSheet = async () => {
+    try {
+      await supabase.from("app_config").upsert(
+        {
+          key: "cross_ship_spreadsheet_id",
+          value: crossShipSheetId.trim(),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+      setSuccessMsg("ID de Sheet para Barcos Cruzados guardado.");
+    } catch {}
+  };
 
   const handleToggleOnboardingGlobal = async () => {
     const nextVal = !requireOnboardingGlobal;
@@ -1224,42 +1271,6 @@ export default function AdminDashboardView() {
                   >
                     {mode1Enabled ? "ACTIVADO" : "DESACTIVADO"}
                   </button>
-                  <div className="pt-2 border-t border-slate-700/70 space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
-                      Cuenta de servicio (compartir en Google Sheets)
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={SERVICE_ACCOUNT_EMAIL}
-                        onClick={(e) => e.target.select()}
-                        className="flex-1 min-w-0 bg-slate-950 text-slate-300 text-xs rounded-xl border border-slate-800 p-2.5 font-mono focus:outline-none select-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleCopyServiceEmail}
-                        className={`px-3 py-2 rounded-xl text-xs font-bold tracking-wider transition flex items-center space-x-1.5 shrink-0 cursor-pointer border ${
-                          copiedServiceEmail
-                            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-                            : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
-                        }`}
-                        title="Copiar correo de cuenta de servicio"
-                      >
-                        {copiedServiceEmail ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Copiado</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Copiar</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-700/70 flex items-center justify-between gap-3">
@@ -1284,6 +1295,48 @@ export default function AdminDashboardView() {
                   >
                     {requireOnboardingGlobal ? "ACTIVADO" : "DESACTIVADO"}
                   </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-700/70 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-black text-slate-200 block">
+                        Barcos Cruzados
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">
+                        Habilita tabla dedicada y destino de Google Sheets
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleCrossShip}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black tracking-wider transition cursor-pointer border shrink-0 ${
+                        crossShipEnabled
+                          ? "bg-sky-500/20 border-sky-400 text-sky-300"
+                          : "bg-slate-800 border-slate-600 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {crossShipEnabled ? "ACTIVADO" : "DESACTIVADO"}
+                    </button>
+                  </div>
+                  {crossShipEnabled && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={crossShipSheetId}
+                        onChange={(e) => setCrossShipSheetId(e.target.value)}
+                        placeholder="ID de Google Sheet cruzado..."
+                        className="flex-1 min-w-0 bg-slate-950 text-white text-xs rounded-xl border border-slate-700 p-2 font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveCrossShipSheet}
+                        className="px-3 py-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-xl text-xs font-black cursor-pointer shrink-0"
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {settings?.active_spreadsheet_id && (

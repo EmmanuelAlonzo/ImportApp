@@ -18,6 +18,7 @@ import {
 export default function ReconciledRollsBoard({ isOpen, onClose }) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
+  const [crossSuggestions, setCrossSuggestions] = useState([]);
   const [selectedFilterDiam, setSelectedFilterDiam] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -90,7 +91,7 @@ export default function ReconciledRollsBoard({ isOpen, onClose }) {
       if (matchedIds.length > 0) {
         const { data: impData, error: impErr } = await supabase
           .from('registros_importacion')
-          .select('id, colada, coil, lote, peso, peso_neto, sae, sku, sheet_name')
+          .select('id, colada, coil, lote, peso, sae, sku, sheet_name')
           .in('id', matchedIds);
 
         if (!impErr && impData) {
@@ -110,6 +111,37 @@ export default function ReconciledRollsBoard({ isOpen, onClose }) {
     } catch (err) {
       console.error('Excepción al cargar tabla de reetiquetado:', err);
     } finally {
+      try {
+        const { data: allRows } = await supabase
+          .from('registros_importacion')
+          .select('id, sheet_name, sae, colada, lote, coil, peso, is_verified, es_sobrante')
+          .limit(2000);
+        const getBaseDiam = (name) => {
+          const m = String(name || '').match(/(\d+(?:\.\d+)?)/);
+          return m ? m[1] : String(name || '').trim().toLowerCase();
+        };
+        const sobrantes = (allRows || []).filter((r) => r.es_sobrante === true);
+        const faltantes = (allRows || []).filter((r) => !r.is_verified);
+        const pairs = [];
+        sobrantes.forEach((sob) => {
+          const baseD = getBaseDiam(sob.sheet_name);
+          const match = faltantes.find(
+            (fal) =>
+              getBaseDiam(fal.sheet_name) === baseD &&
+              (String(fal.sae || '') !== String(sob.sae || '') ||
+                String(fal.colada || '') !== String(sob.colada || ''))
+          );
+          if (match) {
+            pairs.push({
+              id: `${sob.id}_${match.id}`,
+              baseDiam: baseD,
+              sobrante: sob,
+              faltante: match,
+            });
+          }
+        });
+        setCrossSuggestions(pairs);
+      } catch {}
       setLoading(false);
     }
   };
@@ -171,6 +203,35 @@ export default function ReconciledRollsBoard({ isOpen, onClose }) {
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Cruce automático por mismo diámetro (distinta SAE / colada) */}
+        {crossSuggestions.length > 0 && (
+          <div className="mx-4 mt-3 bg-sky-950/30 border border-sky-500/40 rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black text-sky-300 uppercase tracking-wider">
+                Cruce Automático por Mismo Diámetro ({crossSuggestions.length})
+              </span>
+              <span className="text-[10px] text-slate-400">
+                Propuesta de etiquetado verdadero (distinta SAE/colada)
+              </span>
+            </div>
+            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+              {crossSuggestions.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+                >
+                  <span className="text-amber-300 font-mono font-bold">
+                    Sobrante: {p.sobrante.sheet_name} · Lote {p.sobrante.lote || 'S/N'}
+                  </span>
+                  <span className="text-emerald-300 font-mono font-bold">
+                    → Etiquetar como: {p.faltante.sheet_name} · Lote {p.faltante.lote || 'S/N'} ({p.faltante.colada || 'S/C'})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Barra de Filtros y Búsqueda */}
         <div className="p-4 bg-slate-950/40 border-b border-slate-800/80 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">

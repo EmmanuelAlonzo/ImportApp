@@ -494,7 +494,7 @@ export const AuthProvider = ({ children }) => {
         };
 
         validateActiveSession();
-        const intervalId = setInterval(validateActiveSession, 8000);
+        const intervalId = setInterval(validateActiveSession, 60000);
         const onFocus = () => validateActiveSession();
         const onVisibility = () => {
             if (document.visibilityState === 'visible') validateActiveSession();

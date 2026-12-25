@@ -213,6 +213,7 @@ export default function Mode1SequentialView({ selectedDiam, onVerifySuccess }) {
       };
 
       sheetSyncService.addToQueue(verifiedRecord);
+      sheetSyncService.flushQueue().catch(() => {});
       setObservacion(null);
 
       if (onVerifySuccess) {

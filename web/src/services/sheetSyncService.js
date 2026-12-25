@@ -132,44 +132,30 @@ export const sheetSyncService = {
       queueLength: queue.length 
     });
 
-    // Disparar chequeo centralizado en Supabase (global entre todos los operadores)
-    this.checkAndTriggerAutoSync().catch((err) => {
-      console.warn('Aviso en checkAndTriggerAutoSync:', err);
-    });
+    // Disparar sincronización inmediata con debounce corto (400 ms) sin esperar umbral de 10
+    if (this._debounceTimer) {
+      clearTimeout(this._debounceTimer);
+    }
+    this._debounceTimer = setTimeout(() => {
+      this.flushQueue().catch((err) => {
+        console.warn('Aviso en sincronización inmediata:', err);
+      });
+    }, 400);
   },
 
-  // Consulta centralizada en Supabase: si entre todos los dispositivos suman 10 o más pendientes
+  // Consulta centralizada en Supabase (respaldo sin umbral de 10)
   async checkAndTriggerAutoSync() {
-    if (this._isAutoSyncing) return;
-    try {
-      const { count, error } = await supabase
-        .from('registros_importacion')
-        .select('id', { count: 'exact', head: true })
-        .eq('is_verified', true)
-        .is('last_sync', null);
-
-      if (error) {
-        console.warn('Aviso consultando pendientes en Supabase para autosync:', error.message);
-        return;
-      }
-
-      console.log(`[sheetSyncService] Conteo global de verificados pendientes de sincronizar: ${count}`);
-
-      // Si el conteo global en Supabase alcanza o supera 10, inyectar automáticamente
-      if (count !== null && count >= 10) {
-        this._isAutoSyncing = true;
-        await this.syncPendingBatchToDrive();
-      }
-    } catch (err) {
-      console.warn('Error en checkAndTriggerAutoSync:', err);
-    } finally {
-      this._isAutoSyncing = false;
-    }
+    return this.flushQueue();
   },
 
   // Inyecta el lote de pendientes a Google Drive y actualiza last_sync en Supabase
   async syncPendingBatchToDrive() {
     notifyListeners('syncing', { queueLength: queue.length });
+    if (queue.length === 0) {
+      console.warn('[sheetSyncService] Finalizar turno / sync: cola local con 0 operaciones encoladas.');
+    } else {
+      console.info(`[sheetSyncService] Enviando ${queue.length} operaciones a write-verification...`);
+    }
 
     try {
       // 1. Invocar automáticamente la Edge Function write-verification con { sync_all_pending: true }
@@ -184,9 +170,9 @@ export const sheetSyncService = {
             sheet_name: item.sheet_name,
             row_number: item.row_number,
             spreadsheet_id: item.spreadsheet_id || null,
-            is_verified: item.is_verified,
-            verified_by: item.verified_by,
-            verified_at: item.verified_at,
+            is_verified: item.is_verified === false ? false : Boolean(item.is_verified),
+            verified_by: item.is_verified === false ? '' : (item.verified_by || ''),
+            verified_at: item.is_verified === false ? '' : (item.verified_at || ''),
             observacion: item.observacion || null,
             codigo_temporal_origen: item.codigo_temporal_origen || null
           }))
@@ -237,6 +223,10 @@ export const sheetSyncService = {
         count: data?.count ?? confirmedIds.length
       });
 
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sheet-sync-complete'));
+      }
+
       return { success: true, count: data?.count ?? confirmedIds.length, syncedIds: confirmedIds };
     } catch (e) {
       console.warn('Aviso en sincronización automática centralizada hacia Drive:', e.message);
@@ -244,8 +234,26 @@ export const sheetSyncService = {
     }
   },
 
+  removeFromQueue({ id, codigo_temporal } = {}) {
+    queue = queue.filter((item) => {
+      if (id && item.id === id) return false;
+      if (codigo_temporal && (item.codigo_temporal === codigo_temporal || item.codigo_temporal_origen === codigo_temporal)) return false;
+      return true;
+    });
+    saveQueue();
+    notifyListeners('removed', { queueLength: queue.length });
+  },
+
   async flushQueue() {
-    return this.syncPendingBatchToDrive();
+    if (this._isSyncing) {
+      return { success: true, skipped: true };
+    }
+    this._isSyncing = true;
+    try {
+      return await this.syncPendingBatchToDrive();
+    } finally {
+      this._isSyncing = false;
+    }
   },
 
   // Finalizar turno: Fuerza la inyección de todos los pendientes en Supabase a Google Drive

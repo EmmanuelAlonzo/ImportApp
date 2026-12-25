@@ -81,7 +81,7 @@ export default function ReconciliationModal({
       // 2. Consultar bobinas de importación no verificadas y no reservadas
       const { data: coilsData, error: coilsErr } = await supabase
         .from('registros_importacion')
-        .select('id, colada, coil, lote, peso, peso_neto, sae, sku, spreadsheet_id, sheet_name, row_number, reserved_by, observacion')
+        .select('id, colada, coil, lote, peso, sae, sku, spreadsheet_id, sheet_name, row_number, reserved_by, observacion')
         .eq('sheet_name', selectedDiam)
         .eq('is_verified', false)
         .is('reserved_by', null)

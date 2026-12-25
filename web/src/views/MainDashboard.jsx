@@ -377,7 +377,8 @@ export default function MainDashboard() {
       const { count, error } = await supabase
         .from('rollos_sin_etiqueta')
         .select('id', { count: 'exact', head: true })
-        .eq('status', 'conciliado');
+        .eq('status', 'conciliado')
+        .not('matched_registro_id', 'is', null);
 
       if (!error && count !== null) {
         setReconciledCount(count);
@@ -479,7 +480,12 @@ export default function MainDashboard() {
       )
       .subscribe();
 
+    const onMetricsRefresh = () => {
+      fetchMetrics();
+    };
+    window.addEventListener('metrics-refresh', onMetricsRefresh);
     return () => {
+      window.removeEventListener('metrics-refresh', onMetricsRefresh);
       unsubscribeSync();
       supabase.removeChannel(channel);
     };

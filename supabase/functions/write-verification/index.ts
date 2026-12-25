@@ -1,11 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-    columnIndexToLetter,
-    formatSheetRange,
-    parseSheetLayout,
-    resolveTargetUsuarioCol,
-    type SheetLayout,
+  columnIndexToLetter,
+  formatSheetRange,
+  parseSheetLayout,
+  resolveTargetUsuarioCol,
+  type SheetLayout,
 } from "../_shared/sheetParser.ts";
 
 const corsHeaders = {
@@ -221,7 +221,14 @@ serve(async (req: Request) => {
           `Error consultando registros en Supabase: ${dbErr.message}`,
         );
       }
-      recordsToProcess = dbRecords || [];
+      const dbList = dbRecords || [];
+      const dbIds = new Set(dbList.map((r) => r.id));
+      const extraUnchecks = Array.isArray(body.records)
+        ? body.records.filter(
+            (r) => r && r.is_verified === false && (!r.id || !dbIds.has(r.id)),
+          )
+        : [];
+      recordsToProcess = [...dbList, ...extraUnchecks];
     } else if (Array.isArray(body.records)) {
       // Caso 2: Lote explícito de registros (batch de 10)
       recordsToProcess = body.records;
@@ -248,9 +255,12 @@ serve(async (req: Request) => {
       recordsToProcess = [record];
     }
 
-    // Filtrar únicamente los verificados que posean row_number
+    // Filtrar registros con row_number (incluyendo desmarques explícitos is_verified: false)
     const validRecords = recordsToProcess.filter(
-      (r) => r && r.is_verified && r.row_number,
+      (r) =>
+        r &&
+        r.row_number &&
+        (r.is_verified === true || r.is_verified === false),
     );
 
     if (validRecords.length === 0) {
@@ -287,7 +297,7 @@ serve(async (req: Request) => {
         if (!settingsError && settings?.active_spreadsheet_id) {
           spreadsheet_id = settings.active_spreadsheet_id;
         }
-      } catch (dbErr) {
+      } catch (dbErr: any) {
         console.error("Error consultando app_settings en DB:", dbErr.message);
       }
     }
@@ -307,8 +317,49 @@ serve(async (req: Request) => {
     }
 
     // 3. Detectar dinámicamente encabezados y columnas por cada hoja involucrada
+    // Consultar pestañas reales del libro en Google Sheets
+    const metaRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}?fields=sheets.properties.title`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    const metaJson = await metaRes.json();
+    const existingSheets = new Set<string>(
+      (metaJson?.sheets || [])
+        .map((s: any) => s?.properties?.title)
+        .filter(Boolean),
+    );
+
+    const activeRecords =
+      existingSheets.size > 0
+        ? validRecords.filter((r) => existingSheets.has(r.sheet_name || "Hoja1"))
+        : validRecords;
+    const skippedRecords =
+      existingSheets.size > 0
+        ? validRecords.filter((r) => !existingSheets.has(r.sheet_name || "Hoja1"))
+        : [];
+    const skippedSheets = [
+      ...new Set(skippedRecords.map((r) => r.sheet_name || "Hoja1")),
+    ];
+
+    if (activeRecords.length === 0) {
+      return new Response(
+        JSON.stringify({
+          message: "Ninguna pestaña de los registros existe en el libro activo.",
+          spreadsheet_id,
+          count: 0,
+          synced_ids: [],
+          skipped_sheets: skippedSheets,
+          skipped_count: skippedRecords.length,
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     const uniqueSheets = [
-      ...new Set(validRecords.map((item) => item.sheet_name || "Hoja1")),
+      ...new Set(activeRecords.map((item) => item.sheet_name || "Hoja1")),
     ];
 
     const layoutBySheet = new Map<
@@ -356,8 +407,10 @@ serve(async (req: Request) => {
     const headerWrittenSheets = new Set<string>();
     const syncedRecordIds: any[] = [];
     let syncedCount = 0;
+    let verifiedCount = 0;
+    let uncheckedCount = 0;
 
-    for (const item of validRecords) {
+    for (const item of activeRecords) {
       const sheetName = item.sheet_name || "Hoja1";
       const sheetInfo = layoutBySheet.get(sheetName);
       if (!sheetInfo) continue;
@@ -385,10 +438,14 @@ serve(async (req: Request) => {
       const ss = String(date.getSeconds()).padStart(2, "0");
       const formattedDate = `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
 
+      const isUncheck = item.is_verified === false;
       const rowNum = item.row_number;
-      const verifiedBy = item.verified_by || "Operador";
-      const observacionVal =
-        typeof item.observacion === "string" ? item.observacion.trim() : "";
+      const verifiedBy = isUncheck ? "" : item.verified_by || "Operador";
+      const observacionVal = isUncheck
+        ? ""
+        : typeof item.observacion === "string"
+          ? item.observacion.trim()
+          : "";
 
       if (layout.colCheckbox !== null) {
         updateRanges.push({
@@ -396,7 +453,7 @@ serve(async (req: Request) => {
             sheetName,
             `${columnIndexToLetter(layout.colCheckbox)}${rowNum}`,
           ),
-          values: [[true]],
+          values: [[isUncheck ? false : true]],
         });
       }
 
@@ -406,7 +463,7 @@ serve(async (req: Request) => {
             sheetName,
             `${columnIndexToLetter(layout.colFecha)}${rowNum}`,
           ),
-          values: [[formattedDate]],
+          values: [[isUncheck ? "" : formattedDate]],
         });
       }
 
@@ -418,8 +475,11 @@ serve(async (req: Request) => {
         values: [[verifiedBy]],
       });
 
-      // Escribir Observaciones únicamente si tiene valor; si es null/vacío no tocar la celda
-      if (layout.colObservaciones !== null && observacionVal !== "") {
+      // Escribir Observaciones si tiene valor, o limpiar si es desmarque
+      if (
+        layout.colObservaciones !== null &&
+        (isUncheck || observacionVal !== "")
+      ) {
         updateRanges.push({
           range: formatSheetRange(
             sheetName,
@@ -429,8 +489,13 @@ serve(async (req: Request) => {
         });
       }
 
-      if (item.id) {
-        syncedRecordIds.push(item.id);
+      if (isUncheck) {
+        uncheckedCount++;
+      } else {
+        verifiedCount++;
+        if (item.id) {
+          syncedRecordIds.push(item.id);
+        }
       }
       syncedCount++;
     }
@@ -442,6 +507,8 @@ serve(async (req: Request) => {
           spreadsheet_id,
           count: 0,
           synced_ids: [],
+          skipped_sheets: skippedSheets,
+          skipped_count: skippedRecords.length,
         }),
         {
           status: 200,
@@ -472,7 +539,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 6. Actualizar last_sync = NOW() en Supabase únicamente para los IDs confirmados
+    // 6. Actualizar last_sync = NOW() en Supabase únicamente para los IDs verificados confirmados
     if (syncedRecordIds.length > 0) {
       try {
         const supabaseClient = createClient(
@@ -497,9 +564,12 @@ serve(async (req: Request) => {
 
     return new Response(
       JSON.stringify({
-        message: `Sincronización con Google Sheets exitosa. ${syncedCount} registros inyectados.`,
+        message: `Sincronización con Google Sheets exitosa. ${verifiedCount} verificados, ${uncheckedCount} desmarques.`,
         spreadsheet_id,
-        count: syncedCount,
+        count: verifiedCount,
+        verified_count: verifiedCount,
+        unchecked_count: uncheckedCount,
+        total_operations: syncedCount,
         synced_ids: syncedRecordIds,
         updatedCells:
           result.totalUpdatedCells || result.responses?.[0]?.updatedCells,
@@ -509,7 +579,7 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       },
     );
-  } catch (err) {
+  } catch (err: any) {
     console.error("Error fatal en write-verification:", err.message);
     return new Response(JSON.stringify({ error: err.message }), {
       status: 500,

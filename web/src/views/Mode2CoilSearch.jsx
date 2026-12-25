@@ -84,6 +84,24 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
   // Menú desplegable personalizado de coladas
   const [coladaMenuOpen, setColadaMenuOpen] = useState(false);
   const coladaDropdownRef = useRef(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [selectedWeight, setSelectedWeight] = useState("");
+
+  const coladaWeights = useMemo(() => {
+    if (!selectedColada) return [];
+    const set = new Set();
+    diameterRolls.forEach((r) => {
+      if (String(r.colada || "").trim() === selectedColada && r.peso !== null && r.peso !== undefined && r.peso !== "") {
+        const num = Number(r.peso);
+        if (Number.isFinite(num)) set.add(String(num));
+      }
+    });
+    return Array.from(set).sort((a, b) => Number(a) - Number(b));
+  }, [diameterRolls, selectedColada]);
+
+  useEffect(() => {
+    setSelectedWeight("");
+  }, [selectedColada]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -430,6 +448,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
       preserveSuccess = false,
       completedMessage = "",
       prefetchedRows = null,
+      weightFilter = selectedWeight,
     } = {},
   ) => {
     const normalizedTarget = String(coladaVal || "").trim();
@@ -473,11 +492,14 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
       }
 
       const candidates = rows
-        .filter(
-          (item) =>
-            String(item.colada || "").trim() === normalizedTarget &&
-            isRollAvailable(item),
-        )
+        .filter((item) => {
+          if (String(item.colada || "").trim() !== normalizedTarget) return false;
+          if (!isRollAvailable(item)) return false;
+          if (weightFilter !== "" && weightFilter !== null && weightFilter !== undefined) {
+            return Number(item.peso) === Number(weightFilter);
+          }
+          return true;
+        })
         .sort(compareRollsByRowAndId);
 
       if (candidates.length === 0) {
@@ -729,6 +751,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
       };
 
       sheetSyncService.addToQueue(verifiedRecord);
+      sheetSyncService.flushQueue().catch(() => {});
       if (onVerifySuccess) onVerifySuccess(verifiedRecord);
 
       const doneMsg = `¡Coil #${selectedRoll.coil || selectedRoll.lote || ""} confirmado con éxito!`;
@@ -864,6 +887,32 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
               )}
             </div>
           </div>
+
+          {selectedColada && coladaWeights.length > 0 && (
+            <div className="sm:w-36 shrink-0">
+              <select
+                value={selectedWeight}
+                onChange={(e) => {
+                  const nextW = e.target.value;
+                  setSelectedWeight(nextW);
+                  handleNextAvailable(selectedColada, {
+                    preserveSuccess: false,
+                    weightFilter: nextW,
+                  });
+                }}
+                disabled={searching || confirming}
+                className="w-full bg-slate-950 text-emerald-400 text-xs font-black rounded-xl border border-slate-700 px-2.5 py-2.5 focus:outline-none focus:border-sky-400 cursor-pointer disabled:opacity-50"
+                title="Filtrar por peso de la colada"
+              >
+                <option value="">Todos los pesos</option>
+                {coladaWeights.map((w) => (
+                  <option key={w} value={w}>
+                    {parseFloat(w).toLocaleString()} KG
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
             <button
@@ -1110,7 +1159,7 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
           <div className="p-2.5 sm:p-5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:pb-5 bg-slate-950 border-t border-slate-800">
             <button
               type="button"
-              onClick={handleVerify}
+              onClick={() => setShowConfirmModal(true)}
               disabled={confirming || savingColada}
               className="w-full py-4 rounded-2xl text-sm sm:text-base font-black tracking-widest bg-sky-400 hover:bg-sky-300 text-slate-950 transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 duration-150 flex items-center justify-center space-x-3 shadow-xl shadow-sky-500/20 cursor-pointer disabled:opacity-50"
             >
@@ -1145,6 +1194,38 @@ export default function Mode2CoilSearch({ selectedDiam, onVerifySuccess }) {
             Selecciona una colada de la lista disponible para apartar y mostrar
             automáticamente el próximo rollo pendiente de verificar.
           </p>
+        </div>
+      )}
+      {showConfirmModal && selectedRoll && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
+            <h3 className="text-sm font-black text-white uppercase tracking-wider">
+              Confirmar Toma de Material
+            </h3>
+            <p className="text-xs text-slate-300">
+              ¿Confirmar <strong>Lote {selectedRoll.lote || "S/N"}</strong> · Colada{" "}
+              <strong className="text-sky-300">{selectedRoll.colada || "S/N"}</strong>?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowConfirmModal(false);
+                  handleVerify();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase cursor-pointer"
+              >
+                Aceptar
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
