@@ -160,10 +160,7 @@ export const sheetSyncService = {
     try {
       // 1. Invocar automáticamente la Edge Function write-verification con { sync_all_pending: true }
       // Asegurando el reenvío de codigo_temporal_origen y observacion
-      const { data, error } = await supabase.functions.invoke('write-verification', {
-        body: { 
-          sync_all_pending: true,
-          records: queue.map((item) => ({
+      const mappedRecords = queue.map((item) => ({
             id: item.id,
             colada: item.colada,
             coil: item.coil,
@@ -174,8 +171,19 @@ export const sheetSyncService = {
             verified_by: item.is_verified === false ? '' : (item.verified_by || ''),
             verified_at: item.is_verified === false ? '' : (item.verified_at || ''),
             observacion: item.observacion || null,
-            codigo_temporal_origen: item.codigo_temporal_origen || null
-          }))
+            codigo_temporal: item.codigo_temporal || null,
+            codigo_temporal_origen: item.codigo_temporal_origen || null,
+            mode: item.mode || null,
+            created_by: item.created_by || null,
+            lote_conciliado: item.lote_conciliado
+          }));
+      const noLabelRecords = mappedRecords.filter((r) => r.mode === 'NO_LABEL' || r.codigo_temporal);
+
+      const { data, error } = await supabase.functions.invoke('write-verification', {
+        body: { 
+          sync_all_pending: true,
+          records: mappedRecords,
+          no_label_records: noLabelRecords
         }
       });
 
@@ -212,10 +220,14 @@ export const sheetSyncService = {
 
       // 3. Remover de la cola local únicamente los registros confirmados
       const confirmedSet = new Set(confirmedIds);
-      if (confirmedIds.length > 0) {
-        queue = queue.filter((item) => !item.id || !confirmedSet.has(item.id));
-        saveQueue();
-      }
+      queue = queue.filter((item) => {
+        if (!item.id) return false;
+        if (confirmedSet.has(item.id)) return false;
+        if (item.mode === 'NO_LABEL' || item.codigo_temporal) return false;
+        if (item.is_verified === false) return false;
+        return true;
+      });
+      saveQueue();
 
       notifyListeners('synced', { 
         syncedIds: confirmedIds,

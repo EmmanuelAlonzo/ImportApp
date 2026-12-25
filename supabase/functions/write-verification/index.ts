@@ -47,7 +47,7 @@ function pkcs1ToPkcs8(pkcs1Bytes: Uint8Array): Uint8Array {
 // Sanitiza y decodifica robustamente el PEM de GOOGLE_PRIVATE_KEY a Uint8Array
 function cleanPrivateKey(rawKey: string): Uint8Array {
   if (!rawKey) {
-    throw new Error("GOOGLE_PRIVATE_KEY no está configurada.");
+    throw new Error("GOOGLE_PRIVATE_KEY no estÃ¡ configurada.");
   }
 
   let key = rawKey.trim();
@@ -167,7 +167,7 @@ async function getGoogleAccessToken(): Promise<string> {
   return tokenData.access_token;
 }
 
-// Descubrimiento autónomo global mediante Google Drive API v3
+// Descubrimiento autÃ³nomo global mediante Google Drive API v3
 async function discoverActiveSheet(accessToken: string): Promise<string> {
   const query = encodeURIComponent(
     "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
@@ -185,8 +185,17 @@ async function discoverActiveSheet(accessToken: string): Promise<string> {
     return data.files[0].id;
   }
   throw new Error(
-    "No se encontró ningún archivo de Google Sheets activo en la cuenta de servicio de Google Drive.",
+    "No se encontrÃ³ ningÃºn archivo de Google Sheets activo en la cuenta de servicio de Google Drive.",
   );
+}
+
+function normalizeHeader(value: unknown): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\./g, "")
+    .trim()
+    .toLowerCase();
 }
 
 serve(async (req: Request) => {
@@ -198,7 +207,7 @@ serve(async (req: Request) => {
 
     let recordsToProcess: any[] = [];
 
-    // Caso 1: Sincronización masiva forzada de todos los verificados pendientes en DB
+    // Caso 1: SincronizaciÃ³n masiva forzada de todos los verificados pendientes en DB
     if (body.sync_all_pending === true) {
       const supabaseClient = createClient(
         Deno.env.get("SUPABASE_URL")!,
@@ -230,7 +239,7 @@ serve(async (req: Request) => {
         : [];
       recordsToProcess = [...dbList, ...extraUnchecks];
     } else if (Array.isArray(body.records)) {
-      // Caso 2: Lote explícito de registros (batch de 10)
+      // Caso 2: Lote explÃ­cito de registros (batch de 10)
       recordsToProcess = body.records;
     } else if (Array.isArray(body)) {
       recordsToProcess = body;
@@ -239,13 +248,12 @@ serve(async (req: Request) => {
       const record = body.record || body;
       const oldRecord = body.old_record || {};
 
-      // Protección frente a múltiples triggers concurrentes si viene de webhook
       if (
         body.type === "UPDATE" &&
         oldRecord.is_verified === record.is_verified
       ) {
         return new Response(
-          JSON.stringify({ message: "Ignorado: Sin cambio en verificación" }),
+          JSON.stringify({ message: "Ignorado: Sin cambio en verificaciÃ³n" }),
           {
             status: 200,
             headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -255,7 +263,7 @@ serve(async (req: Request) => {
       recordsToProcess = [record];
     }
 
-    // Filtrar registros con row_number (incluyendo desmarques explícitos is_verified: false)
+    // Filtrar registros con row_number (incluyendo desmarques explÃ­citos is_verified: false)
     const validRecords = recordsToProcess.filter(
       (r) =>
         r &&
@@ -263,12 +271,23 @@ serve(async (req: Request) => {
         (r.is_verified === true || r.is_verified === false),
     );
 
-    if (validRecords.length === 0) {
+    // Extraer registros de Modo 3 antes del guardiÃ¡n temprano
+    const noLabelItems = [
+      ...(Array.isArray(body.no_label_records) ? body.no_label_records : []),
+      ...recordsToProcess.filter(
+        (r) =>
+          r && (r.codigo_temporal || r.mode === "NO_LABEL") && !r.row_number,
+      ),
+    ];
+
+    if (validRecords.length === 0 && noLabelItems.length === 0) {
       return new Response(
         JSON.stringify({
           message:
-            "Nada que escribir (no hay registros verificados con row_number)",
+            "Nada que escribir (no hay registros verificados con row_number ni rollos sin etiqueta)",
           count: 0,
+          noLabelMatched: 0,
+          sideTableUpdated: 0,
         }),
         {
           status: 200,
@@ -280,7 +299,10 @@ serve(async (req: Request) => {
     const accessToken = await getGoogleAccessToken();
 
     // 1. Resolver spreadsheet_id
-    let spreadsheet_id = validRecords[0]?.spreadsheet_id || body.spreadsheet_id;
+    let spreadsheet_id =
+      validRecords[0]?.spreadsheet_id ||
+      noLabelItems[0]?.spreadsheet_id ||
+      body.spreadsheet_id;
 
     if (!spreadsheet_id) {
       try {
@@ -302,11 +324,8 @@ serve(async (req: Request) => {
       }
     }
 
-    // 2. Si sigue sin existir, descubrir dinámicamente vía Drive API (último modificado)
+    // 2. Si sigue sin existir, descubrir dinÃ¡micamente vÃ­a Drive API (Ãºltimo modificado)
     if (!spreadsheet_id) {
-      console.log(
-        "Resolviendo spreadsheet_id de forma autónoma desde Google Drive...",
-      );
       spreadsheet_id = await discoverActiveSheet(accessToken);
     }
 
@@ -316,8 +335,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 3. Detectar dinámicamente encabezados y columnas por cada hoja involucrada
-    // Consultar pestañas reales del libro en Google Sheets
+    // 3. Consultar pestaÃ±as reales del libro en Google Sheets
     const metaRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}?fields=sheets.properties.title`,
       { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -331,20 +349,25 @@ serve(async (req: Request) => {
 
     const activeRecords =
       existingSheets.size > 0
-        ? validRecords.filter((r) => existingSheets.has(r.sheet_name || "Hoja1"))
+        ? validRecords.filter((r) =>
+            existingSheets.has(r.sheet_name || "Hoja1"),
+          )
         : validRecords;
     const skippedRecords =
       existingSheets.size > 0
-        ? validRecords.filter((r) => !existingSheets.has(r.sheet_name || "Hoja1"))
+        ? validRecords.filter(
+            (r) => !existingSheets.has(r.sheet_name || "Hoja1"),
+          )
         : [];
     const skippedSheets = [
       ...new Set(skippedRecords.map((r) => r.sheet_name || "Hoja1")),
     ];
 
-    if (activeRecords.length === 0) {
+    if (activeRecords.length === 0 && noLabelItems.length === 0) {
       return new Response(
         JSON.stringify({
-          message: "Ninguna pestaña de los registros existe en el libro activo.",
+          message:
+            "Ninguna pestaÃ±a de los registros existe en el libro activo.",
           spreadsheet_id,
           count: 0,
           synced_ids: [],
@@ -388,7 +411,7 @@ serve(async (req: Request) => {
       const layout = parseSheetLayout(previewData.values || []);
       if (!layout) {
         throw new Error(
-          `No se detectó fila de encabezados válida en '${sheetName}' (rango A1:O35).`,
+          `No se detectÃ³ fila de encabezados vÃ¡lida en '${sheetName}' (rango A1:O35).`,
         );
       }
 
@@ -402,7 +425,7 @@ serve(async (req: Request) => {
       });
     }
 
-    // 4. Construir actualizaciones no contiguas por celda (Checkbox, Fecha, Usuario y Observaciones opcional)
+    // 4. Construir actualizaciones de tabla principal
     const updateRanges: Array<{ range: string; values: any[][] }> = [];
     const headerWrittenSheets = new Set<string>();
     const syncedRecordIds: any[] = [];
@@ -417,7 +440,6 @@ serve(async (req: Request) => {
 
       const { layout, usuarioColIndex, needsHeaderCreation } = sheetInfo;
 
-      // Si no existía columna "Usuario", crear el encabezado una sola vez por hoja en la fila de encabezados
       if (needsHeaderCreation && !headerWrittenSheets.has(sheetName)) {
         updateRanges.push({
           range: formatSheetRange(
@@ -475,7 +497,6 @@ serve(async (req: Request) => {
         values: [[verifiedBy]],
       });
 
-      // Escribir Observaciones si tiene valor, o limpiar si es desmarque
       if (
         layout.colObservaciones !== null &&
         (isUncheck || observacionVal !== "")
@@ -500,12 +521,298 @@ serve(async (req: Request) => {
       syncedCount++;
     }
 
+    // 5b. Procesar registros de Modo 3 (rollos_sin_etiqueta) en bloque lateral dinÃ¡mico
+    let sideTableUpdated = 0;
+    const noLabelDebug: Array<{
+      mode: string | null;
+      codigo_temporal: string | null;
+      sheet_name: string | null;
+    }> = [];
+
+    if (noLabelItems.length > 0) {
+      const nlSheets = [
+        ...new Set(noLabelItems.map((i) => i.sheet_name || "Hoja1")),
+      ];
+
+      for (const rawNlSheet of nlSheets) {
+        const sheetItems = noLabelItems.filter(
+          (i) => (i.sheet_name || "Hoja1") === rawNlSheet,
+        );
+        const resolvedSheet =
+          existingSheets.size > 0
+            ? Array.from(existingSheets).find(
+                (s) => s.trim().toLowerCase() === rawNlSheet.trim().toLowerCase(),
+              )
+            : rawNlSheet;
+
+        if (!resolvedSheet) {
+          for (const nl of sheetItems) {
+            const code = String(nl.codigo_temporal || "").trim();
+            const isDelete = nl.is_verified === false;
+            if (isDelete && code && existingSheets.size > 0) {
+              const upperCode = code.toUpperCase();
+              let foundRow = -1;
+              let foundSheet = "";
+              for (const otherSheet of existingSheets) {
+                const oRange = formatSheetRange(otherSheet, "A1:Z300");
+                const oRes = await fetch(
+                  `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(oRange)}`,
+                  { headers: { Authorization: `Bearer ${accessToken}` } },
+                );
+                const oJson = await oRes.json();
+                const oRows: any[][] = oJson?.values || [];
+                let hIdx = -1;
+                const oCols: Record<string, number | null> = { no: null, cod: null, fecha: null, obs: null, verif: null, usuario: null, lote: null };
+                for (let r = 0; r < Math.min(oRows.length, 35); r++) {
+                  const norm = (oRows[r] || []).map((c) => String(c || "").trim().toLowerCase());
+                  const cIdx = norm.findIndex((c) => c.includes("cod") && c.includes("temporal"));
+                  if (cIdx >= 0) {
+                    hIdx = r;
+                    oCols.cod = cIdx;
+                    oCols.no = norm.findIndex((c) => c === "no." || c === "no");
+                    oCols.fecha = norm.findIndex((c, idx) => idx >= cIdx && c.includes("fecha"));
+                    oCols.obs = norm.findIndex((c, idx) => idx >= cIdx && c.includes("observa"));
+                    oCols.verif = norm.findIndex((c, idx) => idx >= cIdx && c.includes("verif"));
+                    oCols.usuario = norm.findIndex((c, idx) => idx >= cIdx && c.includes("usuario"));
+                    oCols.lote = norm.findIndex((c, idx) => idx >= cIdx && c.includes("lote"));
+                    break;
+                  }
+                }
+                if (hIdx < 0 || oCols.cod === null) continue;
+                for (let r = hIdx + 1; r < oRows.length; r++) {
+                  if (String((oRows[r] || [])[oCols.cod] || "").trim().toUpperCase() === upperCode) {
+                    foundRow = r + 1;
+                    foundSheet = otherSheet;
+                    const clr = (colIdx: number | null, val: any) => {
+                      if (colIdx !== null && colIdx >= 0) {
+                        updateRanges.push({
+                          range: formatSheetRange(otherSheet, `${columnIndexToLetter(colIdx)}${foundRow}`),
+                          values: [[val]],
+                        });
+                      }
+                    };
+                    clr(oCols.no, "");
+                    clr(oCols.cod, "");
+                    clr(oCols.fecha, "");
+                    clr(oCols.obs, "");
+                    clr(oCols.verif, false);
+                    clr(oCols.usuario, "");
+                    clr(oCols.lote, "");
+                    sideTableUpdated++;
+                    break;
+                  }
+                }
+                if (foundRow >= 0) break;
+              }
+              if (foundRow >= 0) {
+                noLabelDebug.push({
+                  mode: nl.mode || "NO_LABEL",
+                  codigo_temporal: code,
+                  sheet_name: foundSheet,
+                  is_verified: nl.is_verified,
+                  matched_row: foundRow,
+                  is_delete: true,
+                });
+                continue;
+              }
+            }
+            noLabelDebug.push({
+              mode: nl.mode || "NO_LABEL",
+              codigo_temporal: nl.codigo_temporal || null,
+              sheet_name: rawNlSheet,
+              is_verified: nl.is_verified,
+              matched_row: -1,
+              reason: "sheet_not_found",
+            });
+          }
+          continue;
+        }
+        const nlSheet = resolvedSheet;
+
+        const sideRange = formatSheetRange(nlSheet, "A1:Z200");
+        const sideRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(sideRange)}`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        const sideJson = await sideRes.json();
+        const rows: any[][] = sideJson?.values || [];
+
+        let headerIdx = -1;
+        const cols: Record<string, number | null> = {
+          no: null,
+          cod: null,
+          fecha: null,
+          obs: null,
+          verif: null,
+          usuario: null,
+          lote: null,
+        };
+
+        for (let r = 0; r < Math.min(rows.length, 35); r++) {
+          const row = rows[r] || [];
+          const norm = row.map(normalizeHeader);
+          const codIdx = norm.findIndex(
+            (c) => c.includes("cod") && c.includes("temporal"),
+          );
+          if (codIdx >= 0) {
+            headerIdx = r;
+            cols.cod = codIdx;
+            cols.no = norm.findIndex((c) => c === "no" || c === "n");
+            cols.fecha = norm.findIndex(
+              (c, idx) => idx >= codIdx && c.includes("fecha"),
+            );
+            cols.obs = norm.findIndex(
+              (c, idx) => idx >= codIdx && c.includes("observa"),
+            );
+            cols.verif = norm.findIndex(
+              (c, idx) => idx >= codIdx && c.includes("verif"),
+            );
+            cols.usuario = norm.findIndex(
+              (c, idx) => idx >= codIdx && c.includes("usuario"),
+            );
+            cols.lote = norm.findIndex(
+              (c, idx) => idx >= codIdx && c.includes("lote"),
+            );
+            break;
+          }
+        }
+
+        if (headerIdx < 0 || cols.cod === null) continue;
+
+
+        let nextFreeRow = headerIdx + 2; // 1-based row after header
+        while (
+          nextFreeRow - 1 < rows.length &&
+          String((rows[nextFreeRow - 1] || [])[cols.cod] || "").trim() !== ""
+        ) {
+          nextFreeRow++;
+        }
+
+        for (const nl of sheetItems) {
+          const code = String(nl.codigo_temporal || "").trim();
+          const isDelete = nl.is_verified === false;
+          if (!code) {
+            noLabelDebug.push({
+              mode: nl.mode || "NO_LABEL",
+              codigo_temporal: null,
+              sheet_name: nlSheet,
+              is_verified: nl.is_verified,
+              matched_row: -1,
+              is_delete: isDelete,
+            });
+            continue;
+          }
+
+          let targetRow = -1;
+          let targetSheet = nlSheet;
+          const upperCode = code.toUpperCase();
+          for (let r = headerIdx + 1; r < rows.length; r++) {
+            if (
+              String((rows[r] || [])[cols.cod] || "")
+                .trim()
+                .toUpperCase() === upperCode
+            ) {
+              targetRow = r + 1;
+              break;
+            }
+          }
+
+          if (targetRow < 0 && isDelete && existingSheets.size > 0) {
+            for (const otherSheet of existingSheets) {
+              if (otherSheet === nlSheet) continue;
+              const oRange = formatSheetRange(otherSheet, "A1:Z300");
+              const oRes = await fetch(
+                `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(oRange)}`,
+                { headers: { Authorization: `Bearer ${accessToken}` } },
+              );
+              const oJson = await oRes.json();
+              const oRows: any[][] = oJson?.values || [];
+              for (let r = 0; r < oRows.length; r++) {
+                const idx = (oRows[r] || []).findIndex(
+                  (c) =>
+                    String(c || "")
+                      .trim()
+                      .toUpperCase() === upperCode,
+                );
+                if (idx >= 0) {
+                  targetRow = r + 1;
+                  targetSheet = otherSheet;
+                  break;
+                }
+              }
+              if (targetRow >= 0) break;
+            }
+          }
+
+          if (targetRow < 0) {
+            if (isDelete) {
+              noLabelDebug.push({
+                mode: nl.mode || "NO_LABEL",
+                codigo_temporal: code,
+                sheet_name: targetSheet,
+                is_verified: nl.is_verified,
+                matched_row: -1,
+                is_delete: true,
+              });
+              continue;
+            }
+            targetRow = nextFreeRow++;
+          }
+
+          noLabelDebug.push({
+            mode: nl.mode || "NO_LABEL",
+            codigo_temporal: code,
+            sheet_name: targetSheet,
+            is_verified: nl.is_verified,
+            matched_row: targetRow,
+            is_delete: isDelete,
+          });
+
+          const seqNo = targetRow - (headerIdx + 1);
+          const dateStr = new Date()
+            .toISOString()
+            .slice(0, 19)
+            .replace("T", " ");
+
+          const setCell = (colIdx: number | null, val: any) => {
+            if (colIdx !== null && colIdx >= 0) {
+              updateRanges.push({
+                range: formatSheetRange(
+                  nlSheet,
+                  `${columnIndexToLetter(colIdx)}${targetRow}`,
+                ),
+                values: [[val]],
+              });
+            }
+          };
+
+          setCell(cols.no, isDelete ? "" : seqNo);
+          setCell(cols.cod, isDelete ? "" : code);
+          setCell(cols.fecha, isDelete ? "" : dateStr);
+          setCell(cols.obs, isDelete ? "" : nl.observacion || "");
+          setCell(cols.verif, isDelete ? false : true);
+          setCell(
+            cols.usuario,
+            isDelete ? "" : nl.created_by || nl.verified_by || "Operador",
+          );
+          if (nl.lote_conciliado !== undefined || isDelete) {
+            setCell(cols.lote, isDelete ? "" : nl.lote_conciliado || "");
+          }
+
+          sideTableUpdated++;
+        }
+      }
+    }
+
     if (updateRanges.length === 0) {
       return new Response(
         JSON.stringify({
-          message: "No se generaron rangos de actualización válidos.",
+          message: "No se generaron rangos de actualizaciÃ³n vÃ¡lidos.",
           spreadsheet_id,
           count: 0,
+          noLabelMatched: noLabelItems.length,
+          sideTableUpdated: 0,
+          received_no_label_debug: noLabelDebug,
           synced_ids: [],
           skipped_sheets: skippedSheets,
           skipped_count: skippedRecords.length,
@@ -517,7 +824,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 5. Ejecutar batchUpdate en Google Sheets
+    // 6. Ejecutar batchUpdate en Google Sheets
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values:batchUpdate`;
 
     const res = await fetch(url, {
@@ -539,7 +846,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 6. Actualizar last_sync = NOW() en Supabase únicamente para los IDs verificados confirmados
+    // 7. Actualizar last_sync = NOW() en Supabase para registros principales
     if (syncedRecordIds.length > 0) {
       try {
         const supabaseClient = createClient(
@@ -564,11 +871,14 @@ serve(async (req: Request) => {
 
     return new Response(
       JSON.stringify({
-        message: `Sincronización con Google Sheets exitosa. ${verifiedCount} verificados, ${uncheckedCount} desmarques.`,
+        message: `SincronizaciÃ³n con Google Sheets exitosa. ${verifiedCount} verificados, ${uncheckedCount} desmarques.`,
         spreadsheet_id,
         count: verifiedCount,
         verified_count: verifiedCount,
         unchecked_count: uncheckedCount,
+        noLabelMatched: noLabelItems.length,
+        sideTableUpdated,
+        received_no_label_debug: noLabelDebug,
         total_operations: syncedCount,
         synced_ids: syncedRecordIds,
         updatedCells:

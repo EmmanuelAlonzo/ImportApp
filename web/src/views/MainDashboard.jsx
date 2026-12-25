@@ -363,6 +363,56 @@ export default function MainDashboard() {
         console.error('Error al actualizar importacion_activa en app_config:', error);
         setImportacionActiva(!nuevoEstado);
         setDashboardError('Error al actualizar estado de importación: ' + error.message);
+      } else if (!nuevoEstado) {
+        // Al finalizar importación, conciliar automáticamente rollos_sin_etiqueta pendientes
+        try {
+          const { data: pendingNoLabel } = await supabase
+            .from('rollos_sin_etiqueta')
+            .select('id, sheet_name, codigo_temporal')
+            .eq('status', 'pendiente');
+
+          if (Array.isArray(pendingNoLabel) && pendingNoLabel.length > 0) {
+            const nowIso = new Date().toISOString();
+            const opName = user?.nombre || String(operatorId || 'ADMIN');
+            for (const nl of pendingNoLabel) {
+              const { data: matchRow } = await supabase
+                .from('registros_importacion')
+                .select('id')
+                .eq('sheet_name', nl.sheet_name)
+                .or('is_verified.is.null,is_verified.eq.false')
+                .order('row_number', { ascending: true, nullsFirst: false })
+                .order('id', { ascending: true })
+                .limit(1)
+                .maybeSingle();
+
+              if (matchRow?.id) {
+                await supabase
+                  .from('registros_importacion')
+                  .update({
+                    is_verified: true,
+                    verified_by: opName,
+                    verified_at: nowIso,
+                    codigo_temporal_origen: nl.codigo_temporal,
+                  })
+                  .eq('id', matchRow.id);
+
+                await supabase
+                  .from('rollos_sin_etiqueta')
+                  .update({
+                    status: 'conciliado',
+                    matched_registro_id: matchRow.id,
+                    matched_at: nowIso,
+                    matched_by: opName,
+                  })
+                  .eq('id', nl.id);
+              }
+            }
+            fetchReconciledCount();
+            fetchMetrics();
+          }
+        } catch (recErr) {
+          console.warn('Aviso al conciliar rollos sin etiqueta en cierre:', recErr);
+        }
       }
     } catch (err) {
       console.error('Excepción al actualizar estado de importación:', err);
@@ -538,21 +588,27 @@ export default function MainDashboard() {
   // Consulta exacta de métricas para el Panel de Avance Global
   const fetchMetrics = async () => {
     try {
-      const [{ count: total, error: errTotal }, { count: verified, error: errVerif }] = await Promise.all([
+      const [{ count: total, error: errTotal }, { count: verified, error: errVerif }, noLabelRes] = await Promise.all([
         supabase
           .from('registros_importacion')
           .select('id', { count: 'exact', head: true }),
         supabase
           .from('registros_importacion')
           .select('id', { count: 'exact', head: true })
-          .eq('is_verified', true)
+          .eq('is_verified', true),
+        supabase
+          .from('rollos_sin_etiqueta')
+          .select('id', { count: 'exact', head: true })
+          .neq('status', 'anulado')
+          .neq('status', 'conciliado')
+          .is('matched_registro_id', null)
       ]);
 
       if (errTotal) throw errTotal;
       if (errVerif) throw errVerif;
 
       const totalCount = typeof total === 'number' ? total : 0;
-      const verifiedCount = typeof verified === 'number' ? verified : 0;
+      const verifiedCount = (typeof verified === 'number' ? verified : 0) + (typeof noLabelRes?.count === 'number' ? noLabelRes.count : 0);
       const pendingCount = Math.max(0, totalCount - verifiedCount);
       const efficiency = totalCount > 0 ? Math.round((verifiedCount / totalCount) * 100) : 0;
 

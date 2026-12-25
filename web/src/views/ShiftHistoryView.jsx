@@ -535,15 +535,18 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
             });
           }
         } else {
-          sheetSyncService.addToQueue({
+          const noLabelDeletePayload = {
             id: item.id,
-            sheet_name: item.raw?.sheet_name || item.calibre,
+            mode: 'NO_LABEL',
+            sheet_name: item.raw?.sheet_name || item.sheet_name || item.calibre,
             codigo_temporal: item.tempCode || item.raw?.codigo_temporal,
             is_verified: false,
             verified_by: '',
             verified_at: '',
             observacion: '',
-          });
+          };
+          console.log('[ShiftHistoryView] Encolando baja NO_LABEL:', noLabelDeletePayload);
+          sheetSyncService.addToQueue(noLabelDeletePayload);
         }
         const { data: delData, error: delErr } = await supabase
           .from('rollos_sin_etiqueta')
@@ -894,7 +897,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
                         )}
                         {item.syncStatus === 'pendiente_rezago' && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-950/70 border border-amber-500/40 text-amber-300">
-                            Sin conciliar
+                            Pendiente Sync
                           </span>
                         )}
                       </td>
