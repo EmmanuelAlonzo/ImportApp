@@ -232,12 +232,10 @@ serve(async (req: Request) => {
       }
       const dbList = dbRecords || [];
       const dbIds = new Set(dbList.map((r) => r.id));
-      const extraUnchecks = Array.isArray(body.records)
-        ? body.records.filter(
-            (r) => r && r.is_verified === false && (!r.id || !dbIds.has(r.id)),
-          )
+      const extraRecords = Array.isArray(body.records)
+        ? body.records.filter((r) => r && (!r.id || !dbIds.has(r.id)))
         : [];
-      recordsToProcess = [...dbList, ...extraUnchecks];
+      recordsToProcess = [...dbList, ...extraRecords];
     } else if (Array.isArray(body.records)) {
       // Caso 2: Lote explÃ­cito de registros (batch de 10)
       recordsToProcess = body.records;
@@ -267,8 +265,11 @@ serve(async (req: Request) => {
     const validRecords = recordsToProcess.filter(
       (r) =>
         r &&
-        r.row_number &&
-        (r.is_verified === true || r.is_verified === false),
+        Number(r.row_number) > 0 &&
+        (r.is_verified === true ||
+          r.is_verified === false ||
+          r.is_verified === "true" ||
+          r.is_verified === "false"),
     );
 
     // Extraer registros de Modo 3 antes del guardiÃ¡n temprano
@@ -395,7 +396,7 @@ serve(async (req: Request) => {
     >();
 
     for (const sheetName of uniqueSheets) {
-      const previewRange = formatSheetRange(sheetName, "A1:O35");
+      const previewRange = formatSheetRange(sheetName, "A1:Z35");
       const previewUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(previewRange)}`;
       const previewRes = await fetch(previewUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -408,12 +409,33 @@ serve(async (req: Request) => {
         );
       }
 
-      const layout = parseSheetLayout(previewData.values || []);
+      const layout = parseSheetLayout(
+        previewData.values || [],
+      ) as SheetLayout & {
+        colColada?: number | null;
+        colPeso?: number | null;
+      };
       if (!layout) {
         throw new Error(
           `No se detectÃ³ fila de encabezados vÃ¡lida en '${sheetName}' (rango A1:O35).`,
         );
       }
+
+      const headerCells = (
+        (previewData.values || [])[layout.headerRowNumber - 1] || []
+      ).map((h: any) =>
+        String(h || "")
+          .trim()
+          .toLowerCase(),
+      );
+      const colColadaIdx = headerCells.findIndex((h: string) =>
+        h.includes("colada"),
+      );
+      const colPesoIdx = headerCells.findIndex(
+        (h: string) => h === "peso" || h.includes("peso"),
+      );
+      layout.colColada = colColadaIdx >= 0 ? colColadaIdx : null;
+      layout.colPeso = colPesoIdx >= 0 ? colPesoIdx : null;
 
       const { colIndex: usuarioColIndex, needsHeaderCreation } =
         resolveTargetUsuarioCol(layout);
@@ -510,6 +532,38 @@ serve(async (req: Request) => {
         });
       }
 
+      if (
+        !isUncheck &&
+        layout.colColada !== null &&
+        layout.colColada !== undefined &&
+        item.colada
+      ) {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(layout.colColada)}${rowNum}`,
+          ),
+          values: [[String(item.colada).trim()]],
+        });
+      }
+
+      if (
+        !isUncheck &&
+        layout.colPeso !== null &&
+        layout.colPeso !== undefined &&
+        item.peso !== undefined &&
+        item.peso !== null &&
+        item.peso !== ""
+      ) {
+        updateRanges.push({
+          range: formatSheetRange(
+            sheetName,
+            `${columnIndexToLetter(layout.colPeso)}${rowNum}`,
+          ),
+          values: [[Number(item.peso)]],
+        });
+      }
+
       if (isUncheck) {
         uncheckedCount++;
       } else {
@@ -541,7 +595,8 @@ serve(async (req: Request) => {
         const resolvedSheet =
           existingSheets.size > 0
             ? Array.from(existingSheets).find(
-                (s) => s.trim().toLowerCase() === rawNlSheet.trim().toLowerCase(),
+                (s) =>
+                  s.trim().toLowerCase() === rawNlSheet.trim().toLowerCase(),
               )
             : rawNlSheet;
 
@@ -562,31 +617,62 @@ serve(async (req: Request) => {
                 const oJson = await oRes.json();
                 const oRows: any[][] = oJson?.values || [];
                 let hIdx = -1;
-                const oCols: Record<string, number | null> = { no: null, cod: null, fecha: null, obs: null, verif: null, usuario: null, lote: null };
+                const oCols: Record<string, number | null> = {
+                  no: null,
+                  cod: null,
+                  fecha: null,
+                  obs: null,
+                  verif: null,
+                  usuario: null,
+                  lote: null,
+                };
                 for (let r = 0; r < Math.min(oRows.length, 35); r++) {
-                  const norm = (oRows[r] || []).map((c) => String(c || "").trim().toLowerCase());
-                  const cIdx = norm.findIndex((c) => c.includes("cod") && c.includes("temporal"));
+                  const norm = (oRows[r] || []).map((c) =>
+                    String(c || "")
+                      .trim()
+                      .toLowerCase(),
+                  );
+                  const cIdx = norm.findIndex(
+                    (c) => c.includes("cod") && c.includes("temporal"),
+                  );
                   if (cIdx >= 0) {
                     hIdx = r;
                     oCols.cod = cIdx;
                     oCols.no = norm.findIndex((c) => c === "no." || c === "no");
-                    oCols.fecha = norm.findIndex((c, idx) => idx >= cIdx && c.includes("fecha"));
-                    oCols.obs = norm.findIndex((c, idx) => idx >= cIdx && c.includes("observa"));
-                    oCols.verif = norm.findIndex((c, idx) => idx >= cIdx && c.includes("verif"));
-                    oCols.usuario = norm.findIndex((c, idx) => idx >= cIdx && c.includes("usuario"));
-                    oCols.lote = norm.findIndex((c, idx) => idx >= cIdx && c.includes("lote"));
+                    oCols.fecha = norm.findIndex(
+                      (c, idx) => idx >= cIdx && c.includes("fecha"),
+                    );
+                    oCols.obs = norm.findIndex(
+                      (c, idx) => idx >= cIdx && c.includes("observa"),
+                    );
+                    oCols.verif = norm.findIndex(
+                      (c, idx) => idx >= cIdx && c.includes("verif"),
+                    );
+                    oCols.usuario = norm.findIndex(
+                      (c, idx) => idx >= cIdx && c.includes("usuario"),
+                    );
+                    oCols.lote = norm.findIndex(
+                      (c, idx) => idx >= cIdx && c.includes("lote"),
+                    );
                     break;
                   }
                 }
                 if (hIdx < 0 || oCols.cod === null) continue;
                 for (let r = hIdx + 1; r < oRows.length; r++) {
-                  if (String((oRows[r] || [])[oCols.cod] || "").trim().toUpperCase() === upperCode) {
+                  if (
+                    String((oRows[r] || [])[oCols.cod] || "")
+                      .trim()
+                      .toUpperCase() === upperCode
+                  ) {
                     foundRow = r + 1;
                     foundSheet = otherSheet;
                     const clr = (colIdx: number | null, val: any) => {
                       if (colIdx !== null && colIdx >= 0) {
                         updateRanges.push({
-                          range: formatSheetRange(otherSheet, `${columnIndexToLetter(colIdx)}${foundRow}`),
+                          range: formatSheetRange(
+                            otherSheet,
+                            `${columnIndexToLetter(colIdx)}${foundRow}`,
+                          ),
                           values: [[val]],
                         });
                       }
@@ -628,7 +714,47 @@ serve(async (req: Request) => {
           continue;
         }
         const nlSheet = resolvedSheet;
+        const lockClient = createClient(
+          Deno.env.get("SUPABASE_URL")!,
+          Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+        );
+        const ownerToken = crypto.randomUUID();
+        let lockAcquired = false;
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const { data: lockOk, error: lockErr } = await lockClient.rpc(
+            "adquirir_lock_sheet",
+            {
+              p_spreadsheet_id: spreadsheet_id,
+              p_sheet_name: nlSheet,
+              p_owner_token: ownerToken,
+              p_ttl_seconds: 30,
+            },
+          );
+          if (!lockErr && lockOk === true) {
+            lockAcquired = true;
+            break;
+          }
+          await new Promise((res) =>
+            setTimeout(res, 350 + Math.floor(Math.random() * 100)),
+          );
+        }
 
+        if (!lockAcquired) {
+          for (const nl of sheetItems) {
+            noLabelDebug.push({
+              mode: nl.mode || "NO_LABEL",
+              codigo_temporal: nl.codigo_temporal || null,
+              sheet_name: nlSheet,
+              is_verified: nl.is_verified,
+              matched_row: -1,
+              reason: "lock_not_acquired",
+            });
+          }
+          continue;
+        }
+
+        try {
+        const nlUpdateRanges: Array<{ range: string; values: any[][] }> = [];
         const sideRange = formatSheetRange(nlSheet, "A1:Z200");
         const sideRes = await fetch(
           `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(sideRange)}`,
@@ -679,7 +805,6 @@ serve(async (req: Request) => {
 
         if (headerIdx < 0 || cols.cod === null) continue;
 
-
         let nextFreeRow = headerIdx + 2; // 1-based row after header
         while (
           nextFreeRow - 1 < rows.length &&
@@ -688,6 +813,7 @@ serve(async (req: Request) => {
           nextFreeRow++;
         }
 
+        const seenCreateCodes = new Set<string>();
         for (const nl of sheetItems) {
           const code = String(nl.codigo_temporal || "").trim();
           const isDelete = nl.is_verified === false;
@@ -699,25 +825,31 @@ serve(async (req: Request) => {
               is_verified: nl.is_verified,
               matched_row: -1,
               is_delete: isDelete,
+              cleaned_rows: 0,
             });
             continue;
           }
 
-          let targetRow = -1;
-          let targetSheet = nlSheet;
           const upperCode = code.toUpperCase();
+          if (!isDelete) {
+            if (seenCreateCodes.has(upperCode)) continue;
+            seenCreateCodes.add(upperCode);
+          }
+
+          const matchedRows: number[] = [];
+          let targetSheet = nlSheet;
           for (let r = headerIdx + 1; r < rows.length; r++) {
             if (
               String((rows[r] || [])[cols.cod] || "")
                 .trim()
                 .toUpperCase() === upperCode
             ) {
-              targetRow = r + 1;
-              break;
+              matchedRows.push(r + 1);
+              if (!isDelete) break;
             }
           }
 
-          if (targetRow < 0 && isDelete && existingSheets.size > 0) {
+          if (matchedRows.length === 0 && isDelete && existingSheets.size > 0) {
             for (const otherSheet of existingSheets) {
               if (otherSheet === nlSheet) continue;
               const oRange = formatSheetRange(otherSheet, "A1:Z300");
@@ -735,16 +867,16 @@ serve(async (req: Request) => {
                       .toUpperCase() === upperCode,
                 );
                 if (idx >= 0) {
-                  targetRow = r + 1;
+                  matchedRows.push(r + 1);
                   targetSheet = otherSheet;
-                  break;
                 }
               }
-              if (targetRow >= 0) break;
+              if (matchedRows.length > 0) break;
             }
           }
 
-          if (targetRow < 0) {
+          let slotReassigned = false;
+          if (matchedRows.length === 0) {
             if (isDelete) {
               noLabelDebug.push({
                 mode: nl.mode || "NO_LABEL",
@@ -753,10 +885,51 @@ serve(async (req: Request) => {
                 is_verified: nl.is_verified,
                 matched_row: -1,
                 is_delete: true,
+                cleaned_rows: 0,
+                slot_reassigned: false,
               });
               continue;
             }
-            targetRow = nextFreeRow++;
+            while (
+              nextFreeRow - 1 < rows.length &&
+              String((rows[nextFreeRow - 1] || [])[cols.cod] || "").trim() !== ""
+            ) {
+              nextFreeRow++;
+            }
+            let assignedRow = nextFreeRow++;
+            // Re-lectura rápida de cols.cod para evitar sobrescritura concurrente entre requests
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const colLetter = columnIndexToLetter(cols.cod);
+              const checkRange = formatSheetRange(
+                targetSheet,
+                `${colLetter}${assignedRow}:${colLetter}${assignedRow + 20}`,
+              );
+              const checkRes = await fetch(
+                `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values/${encodeURIComponent(checkRange)}`,
+                { headers: { Authorization: `Bearer ${accessToken}` } },
+              );
+              if (!checkRes.ok) break;
+              const checkJson = await checkRes.json();
+              const checkVals: any[][] = checkJson?.values || [];
+              if (checkVals.length === 0) break;
+              const currentCellVal = String((checkVals[0] || [])[0] || "").trim();
+              if (currentCellVal === "" || currentCellVal.toUpperCase() === upperCode) {
+                break;
+              }
+              slotReassigned = true;
+              let offset = 1;
+              while (
+                offset < checkVals.length &&
+                String((checkVals[offset] || [])[0] || "").trim() !== ""
+              ) {
+                offset++;
+              }
+              assignedRow = assignedRow + offset;
+              nextFreeRow = Math.max(nextFreeRow, assignedRow + 1);
+            }
+            if (!rows[assignedRow - 1]) rows[assignedRow - 1] = [];
+            rows[assignedRow - 1][cols.cod] = code;
+            matchedRows.push(assignedRow);
           }
 
           noLabelDebug.push({
@@ -764,47 +937,85 @@ serve(async (req: Request) => {
             codigo_temporal: code,
             sheet_name: targetSheet,
             is_verified: nl.is_verified,
-            matched_row: targetRow,
+            matched_row: matchedRows[0],
+            target_rows: matchedRows,
             is_delete: isDelete,
+            cleaned_rows: isDelete ? matchedRows.length : 0,
+            slot_reassigned: slotReassigned,
           });
 
-          const seqNo = targetRow - (headerIdx + 1);
           const dateStr = new Date()
             .toISOString()
             .slice(0, 19)
             .replace("T", " ");
 
-          const setCell = (colIdx: number | null, val: any) => {
-            if (colIdx !== null && colIdx >= 0) {
-              updateRanges.push({
-                range: formatSheetRange(
-                  nlSheet,
-                  `${columnIndexToLetter(colIdx)}${targetRow}`,
-                ),
-                values: [[val]],
-              });
-            }
-          };
+          for (const targetRow of matchedRows) {
+            const seqNo = targetRow - (headerIdx + 1);
 
-          setCell(cols.no, isDelete ? "" : seqNo);
-          setCell(cols.cod, isDelete ? "" : code);
-          setCell(cols.fecha, isDelete ? "" : dateStr);
-          setCell(cols.obs, isDelete ? "" : nl.observacion || "");
-          setCell(cols.verif, isDelete ? false : true);
-          setCell(
-            cols.usuario,
-            isDelete ? "" : nl.created_by || nl.verified_by || "Operador",
-          );
-          if (nl.lote_conciliado !== undefined || isDelete) {
-            setCell(cols.lote, isDelete ? "" : nl.lote_conciliado || "");
+            const setCell = (colIdx: number | null, val: any) => {
+              if (colIdx !== null && colIdx >= 0) {
+                nlUpdateRanges.push({
+                  range: formatSheetRange(
+                    targetSheet,
+                    `${columnIndexToLetter(colIdx)}${targetRow}`,
+                  ),
+                  values: [[val]],
+                });
+              }
+            };
+
+            setCell(cols.no, isDelete ? "" : seqNo);
+            setCell(cols.cod, isDelete ? "" : code);
+            setCell(cols.fecha, isDelete ? "" : dateStr);
+            setCell(cols.obs, isDelete ? "" : nl.observacion || "");
+            setCell(cols.verif, isDelete ? false : true);
+            setCell(
+              cols.usuario,
+              isDelete ? "" : nl.created_by || nl.verified_by || "Operador",
+            );
+            if (nl.lote_conciliado !== undefined || isDelete) {
+              setCell(cols.lote, isDelete ? "" : nl.lote_conciliado || "");
+            }
           }
 
           sideTableUpdated++;
         }
+
+        if (nlUpdateRanges.length > 0) {
+          const nlUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values:batchUpdate`;
+          const nlRes = await fetch(nlUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              valueInputOption: "USER_ENTERED",
+              data: nlUpdateRanges,
+            }),
+          });
+          const nlResult = await nlRes.json();
+          if (nlResult.error) {
+            throw new Error(
+              `Google Sheets API Error (NO_LABEL): ${JSON.stringify(nlResult.error)}`,
+            );
+          }
+        }
+        } finally {
+          try {
+            await lockClient.rpc("liberar_lock_sheet", {
+              p_spreadsheet_id: spreadsheet_id,
+              p_sheet_name: nlSheet,
+              p_owner_token: ownerToken,
+            });
+          } catch (unlockErr: any) {
+            console.warn("Aviso liberando lock de sheet:", unlockErr?.message);
+          }
+        }
       }
     }
 
-    if (updateRanges.length === 0) {
+    if (updateRanges.length === 0 && sideTableUpdated === 0) {
       return new Response(
         JSON.stringify({
           message: "No se generaron rangos de actualizaciÃ³n vÃ¡lidos.",
@@ -824,26 +1035,33 @@ serve(async (req: Request) => {
       );
     }
 
-    // 6. Ejecutar batchUpdate en Google Sheets
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values:batchUpdate`;
+    // 6. Ejecutar batchUpdate en Google Sheets (si hay rangos de actualización)
+    let result: any = {};
+    if (updateRanges.length > 0) {
+      console.log("[write-verification] batchUpdate:", {
+        count: updateRanges.length,
+        ranges: updateRanges.map((r) => r.range),
+      });
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}/values:batchUpdate`;
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        valueInputOption: "USER_ENTERED",
-        data: updateRanges,
-      }),
-    });
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          valueInputOption: "USER_ENTERED",
+          data: updateRanges,
+        }),
+      });
 
-    const result = await res.json();
-    if (result.error) {
-      throw new Error(
-        `Google Sheets API Error: ${JSON.stringify(result.error)}`,
-      );
+      result = await res.json();
+      if (result.error) {
+        throw new Error(
+          `Google Sheets API Error: ${JSON.stringify(result.error)}`,
+        );
+      }
     }
 
     // 7. Actualizar last_sync = NOW() en Supabase para registros principales

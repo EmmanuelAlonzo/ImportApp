@@ -162,10 +162,12 @@ export const sheetSyncService = {
       // Asegurando el reenvío de codigo_temporal_origen y observacion
       const mappedRecords = queue.map((item) => ({
             id: item.id,
+            lote: item.lote,
             colada: item.colada,
+            peso: item.peso,
             coil: item.coil,
             sheet_name: item.sheet_name,
-            row_number: item.row_number,
+            row_number: item.row_number !== undefined && item.row_number !== null && item.row_number !== '' ? Number(item.row_number) : null,
             spreadsheet_id: item.spreadsheet_id || null,
             is_verified: item.is_verified === false ? false : Boolean(item.is_verified),
             verified_by: item.is_verified === false ? '' : (item.verified_by || ''),
@@ -178,6 +180,7 @@ export const sheetSyncService = {
             lote_conciliado: item.lote_conciliado
           }));
       const noLabelRecords = mappedRecords.filter((r) => r.mode === 'NO_LABEL' || r.codigo_temporal);
+      const sentIds = new Set(mappedRecords.map((r) => r.id).filter(Boolean));
 
       const { data, error } = await supabase.functions.invoke('write-verification', {
         body: { 
@@ -218,13 +221,14 @@ export const sheetSyncService = {
         }
       }
 
-      // 3. Remover de la cola local únicamente los registros confirmados
+      // 3. Remover de la cola local únicamente los registros confirmados o enviados en este lote
       const confirmedSet = new Set(confirmedIds);
       queue = queue.filter((item) => {
         if (!item.id) return false;
         if (confirmedSet.has(item.id)) return false;
-        if (item.mode === 'NO_LABEL' || item.codigo_temporal) return false;
-        if (item.is_verified === false) return false;
+        if (sentIds.has(item.id) && (item.mode === 'NO_LABEL' || item.codigo_temporal || item.is_verified === false)) {
+          return false;
+        }
         return true;
       });
       saveQueue();
@@ -257,7 +261,11 @@ export const sheetSyncService = {
   },
 
   async flushQueue() {
+    if (queue.length === 0) {
+      return { success: true, count: 0, syncedIds: [] };
+    }
     if (this._isSyncing) {
+      this._flushRequested = true;
       return { success: true, skipped: true };
     }
     this._isSyncing = true;
@@ -265,6 +273,10 @@ export const sheetSyncService = {
       return await this.syncPendingBatchToDrive();
     } finally {
       this._isSyncing = false;
+      if (this._flushRequested) {
+        this._flushRequested = false;
+        void this.flushQueue();
+      }
     }
   },
 

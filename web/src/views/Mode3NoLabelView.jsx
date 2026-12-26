@@ -166,23 +166,6 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
         return;
       }
 
-      // Normalizar cÃ³digo temporal corto: S-DA-001 para drawing, S-[medida]-001 para calibres
-      const measureTag = String(selectedDiam || '').toLowerCase().includes('drawing')
-        ? 'DA'
-        : (String(selectedDiam || '').match(/(\d+)/)?.[1] || '00');
-      const seqMatch = String(newRoll.codigo_temporal || '').match(/(\d+)$/);
-      const seqNum = seqMatch ? seqMatch[1].padStart(3, '0') : '001';
-      const shortCode = `S-${measureTag}-${seqNum}`;
-      if (shortCode !== newRoll.codigo_temporal) {
-        try {
-          await supabase
-            .from('rollos_sin_etiqueta')
-            .update({ codigo_temporal: shortCode })
-            .eq('id', newRoll.id);
-          newRoll = { ...newRoll, codigo_temporal: shortCode };
-        } catch {}
-      }
-
       // Guardar observaciÃ³n inmediatamente sobre el registro reciÃ©n creado cuando no sea null
       if (cleanObs !== null && newRoll.id) {
         const { data: updatedRoll, error: obsError } = await supabase
@@ -200,14 +183,20 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
       }
 
       // Guardar el registro retornado
-      // Disparar sync al bloque lateral de Google Sheets y refrescar mÃ©tricas
-      sheetSyncService.addToQueue({
+      // Encolar sync a Google Sheets sin bloquear la UI y refrescar métricas
+      const noLabelSyncPayload = {
         ...newRoll,
         mode: 'NO_LABEL',
         sheet_name: selectedDiam,
         observacion: cleanObs,
         is_verified: true,
-      });
+      };
+      sheetSyncService.addToQueue(noLabelSyncPayload);
+      if (typeof sheetSyncService.flushQueue === 'function') {
+        void sheetSyncService.flushQueue().catch((syncErr) => {
+          setError('Registro guardado en base de datos, pero falló la escritura en Sheet (quedó en cola): ' + syncErr.message);
+        });
+      }
       window.dispatchEvent(new CustomEvent('metrics-refresh'));
 
       setLastGenerated(newRoll);

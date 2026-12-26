@@ -118,7 +118,10 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
         .select('id, lote, coil, colada, sae, sku, peso, sheet_name, row_number, is_verified, verified_by, verified_at, last_sync, verification_mode, observacion, codigo_temporal_origen')
         .eq('is_verified', true);
 
-      if (timeScope === 'SHIFT') {
+      const isAdminRole = ['admin', 'administrador'].includes(
+        String(user?.rol || '').toLowerCase().trim()
+      );
+      if (timeScope === 'SHIFT' && !isAdminRole) {
         verifQuery = verifQuery.gte('verified_at', sinceIso);
       }
 
@@ -128,7 +131,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
 
       if (verifErr) throw verifErr;
 
-      const canViewAll = ['verificador', 'digitador', 'supervisor', 'admin'].includes(
+      const canViewAll = ['verificador', 'digitador', 'supervisor', 'admin', 'administrador'].includes(
         String(user?.rol || '').toLowerCase().trim()
       );
       const normalizedIds = new Set(operatorIdentifiers.map((v) => v.toLowerCase()));
@@ -140,10 +143,13 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
           });
 
       // 3. Consultar rollos sin etiqueta registrados o conciliados por el usuario
-      const { data: rollosData, error: rollosErr } = await supabase
+      let rollosQuery = supabase
         .from('rollos_sin_etiqueta')
-        .select('*')
-        .gte('created_at', sinceIso)
+        .select('*');
+      if (!isAdminRole) {
+        rollosQuery = rollosQuery.gte('created_at', sinceIso);
+      }
+      const { data: rollosData, error: rollosErr } = await rollosQuery
         .order('created_at', { ascending: false })
         .limit(300);
 
@@ -151,11 +157,13 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
         console.warn('Aviso consultando rollos_sin_etiqueta en historial:', rollosErr.message);
       }
 
-      const myRollos = (rollosData || []).filter((r) => {
-        const cb = String(r.created_by || '').trim().toLowerCase();
-        const mb = String(r.matched_by || '').trim().toLowerCase();
-        return (cb && normalizedIds.has(cb)) || (mb && normalizedIds.has(mb));
-      });
+      const myRollos = isAdminRole
+        ? (rollosData || [])
+        : (rollosData || []).filter((r) => {
+            const cb = String(r.created_by || '').trim().toLowerCase();
+            const mb = String(r.matched_by || '').trim().toLowerCase();
+            return (cb && normalizedIds.has(cb)) || (mb && normalizedIds.has(mb));
+          });
 
       setVerifications(myVerifications);
       setNoLabelRolls(myRollos);
@@ -220,7 +228,12 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
         title: `Lote ${v.lote || 'S/N'}`,
         subtitle: `Coil #${v.coil || 'S/N'} | Colada: ${v.colada || '---'}`,
         sheetName: v.sheet_name || '---',
+        lote: v.lote,
+        colada: v.colada,
         peso: v.peso ?? v.peso_neto ?? null,
+        row_number: v.row_number,
+        spreadsheet_id: v.spreadsheet_id,
+        raw: v,
         mode: v.verification_mode || 'Modo 1',
         observacion: v.observacion || null,
         tempCode: v.codigo_temporal_origen || null,
@@ -259,6 +272,8 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       title: `Código ${r.codigo_temporal}`,
       subtitle: r.status === 'conciliado' ? 'Rollo temporal conciliado' : 'Rollo sin etiqueta en patio',
       sheetName: r.sheet_name || '---',
+      sheet_name: r.sheet_name,
+      raw: r,
       peso: r.peso_patio ?? null,
       mode: 'Modo 3',
       observacion: r.observacion || null,
@@ -325,6 +340,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
     try {
       localStorage.setItem(`mod_count_${item.id}`, String(nextCount));
     } catch {}
+    if (item.kind === 'NO_LABEL') return;
     try {
       await supabase
         .from('registros_importacion')
@@ -333,7 +349,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
     } catch {}
   };
 
-  const handleEditRecord = async (item) => {
+  const handleEditRecord = (item) => {
     const count = getModCount(item);
     const isPrivilegedRole = ['admin', 'administrador', 'supervisor', 'digitador', 'verificador'].includes(
       String(user?.rol || '').toLowerCase().trim()
@@ -344,16 +360,30 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
     }
 
     if (item.kind === 'NO_LABEL') {
-      const currentColada = String(item.raw?.colada || '').trim();
-      const currentPeso = String(item.raw?.peso_patio ?? item.peso ?? '').trim();
-      const newColada = window.prompt('Nueva Colada:', currentColada);
-      if (newColada === null) return;
-      const newPeso = window.prompt('Peso Patio KG (deja igual si no cambia):', currentPeso);
-      if (newPeso === null) return;
+      setEditField1(String(item.raw?.colada ?? item.colada ?? '').trim());
+      setEditField2(String(item.raw?.peso_patio ?? item.peso ?? '').trim());
+    } else {
+      setEditField1(String(item.raw?.colada ?? item.colada ?? '').trim());
+      setEditField2(String(item.raw?.peso ?? item.peso ?? '').trim());
+    }
+    setEditReason('Corrección de captura');
+    setEditModalItem(item);
+  };
 
-      const trimmedColada = newColada.trim();
-      const trimmedPeso = newPeso.trim() || currentPeso;
-      if (!trimmedColada && trimmedPeso === currentPeso) return;
+  const executeSaveEdit = async () => {
+    const item = editModalItem;
+    if (!item) return;
+
+    const count = getModCount(item);
+
+    if (item.kind === 'NO_LABEL') {
+      const currentPeso = String(item.raw?.peso_patio ?? item.peso ?? '').trim();
+      const trimmedColada = editField1.trim();
+      const trimmedPeso = editField2.trim() || currentPeso;
+      if (!trimmedColada && trimmedPeso === currentPeso) {
+        setEditModalItem(null);
+        return;
+      }
 
       const nextCount = count + 1;
       try {
@@ -443,6 +473,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
         }
 
         await persistModCount(item, nextCount);
+        setEditModalItem(null);
         await fetchShiftData();
       } catch (err) {
         setError('Error al modificar registro: ' + err.message);
@@ -450,42 +481,57 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       return;
     }
 
-    const currentLote = String(item.raw?.lote || '').trim();
+    const currentColada = String(item.raw?.colada || '').trim();
     const currentPeso = String(item.raw?.peso || '').trim();
-    const newLote = window.prompt('Editar Lote (deja igual si no cambia):', currentLote);
-    if (newLote === null) return;
-    const newPeso = window.prompt('Editar Peso KG (deja igual si no cambia):', currentPeso);
-    if (newPeso === null) return;
-    const reason = window.prompt('Motivo de la modificación:', 'Corrección de captura') || 'Corrección de captura';
+    const reason = editReason.trim() || 'Corrección de captura';
 
-    const trimmedLote = newLote.trim() || currentLote;
-    const trimmedPeso = newPeso.trim() || currentPeso;
-    if (trimmedLote === currentLote && trimmedPeso === currentPeso) return;
+    const trimmedColada = editField1.trim() || currentColada;
+    const trimmedPeso = editField2.trim() || currentPeso;
+    if (trimmedColada === currentColada && trimmedPeso === currentPeso) {
+      setEditModalItem(null);
+      return;
+    }
 
     const nextCount = count + 1;
     try {
       const { data: updData, error: updErr } = await supabase
         .from('registros_importacion')
         .update({
-          lote: trimmedLote,
+          colada: trimmedColada,
           peso: trimmedPeso ? Number(trimmedPeso) : null,
           edited_by: user?.nombre || String(operatorId || ''),
           edit_reason: reason,
         })
         .eq('id', item.id)
-        .select('id');
+        .select('id, lote, coil, colada, peso, row_number, sheet_name, spreadsheet_id, is_verified, verified_by, verified_at, observacion');
       if (updErr) throw updErr;
       if (!updData || updData.length === 0) {
         throw new Error('No se pudo actualizar el registro en registros_importacion (0 filas).');
       }
+      if (!updData[0].row_number) {
+        setError('El registro se guardó en base de datos, pero no tiene row_number asignado para sincronizar con Google Sheets.');
+      } else {
+        sheetSyncService.addToQueue({
+          ...updData[0],
+          is_verified: updData[0].is_verified ?? true,
+        });
+        if (typeof sheetSyncService.flushQueue === 'function') {
+          const flushRes = await sheetSyncService.flushQueue();
+          if (flushRes?.success === false) {
+            setError('Error al sincronizar con Google Sheets: ' + (flushRes.error || 'Error desconocido'));
+            return;
+          }
+        }
+      }
       await persistModCount(item, nextCount);
+      setEditModalItem(null);
       await fetchShiftData();
     } catch (err) {
       setError('Error al modificar registro: ' + err.message);
     }
   };
 
-  const handleDeleteRecord = async (item) => {
+  const handleDeleteRecord = (item) => {
     const count = getModCount(item);
     const isPrivilegedRole = ['admin', 'administrador', 'supervisor', 'digitador', 'verificador'].includes(
       String(user?.rol || '').toLowerCase().trim()
@@ -494,9 +540,14 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       setError(`Se agotaron las ${MAX_MODIFICATIONS} oportunidades de modificación para este registro.`);
       return;
     }
-    if (!window.confirm('¿Eliminar esta verificación y liberar el registro para que vuelva a estar disponible?')) {
-      return;
-    }
+    setDeleteConfirmItem(item);
+  };
+
+  const executeDeleteRecord = async () => {
+    const item = deleteConfirmItem;
+    if (!item) return;
+    setDeleteConfirmItem(null);
+    const count = getModCount(item);
     const nextCount = count + 1;
     try {
       if (item.kind === 'NO_LABEL') {
@@ -526,27 +577,47 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
             .eq('id', item.raw.matched_registro_id);
 
           if (prevRow) {
-            sheetSyncService.addToQueue({
+            const uncheckPrevPayload = {
               ...prevRow,
               is_verified: false,
               verified_by: '',
               verified_at: '',
               observacion: '',
-            });
+            };
+            try {
+              const { error: fnErr } = await supabase.functions.invoke('write-verification', {
+                body: { records: [uncheckPrevPayload] },
+              });
+              if (fnErr) throw fnErr;
+            } catch (syncErr) {
+              sheetSyncService.addToQueue(uncheckPrevPayload);
+              setError('Registro liberado en base de datos, pero falló la limpieza inmediata en Sheet (quedó en cola): ' + syncErr.message);
+            }
           }
         } else {
+          const resolvedSheetName = item.raw?.sheet_name || item.sheet_name || (item.sheetName !== '---' ? item.sheetName : null);
           const noLabelDeletePayload = {
             id: item.id,
             mode: 'NO_LABEL',
-            sheet_name: item.raw?.sheet_name || item.sheet_name || item.calibre,
+            sheet_name: resolvedSheetName,
             codigo_temporal: item.tempCode || item.raw?.codigo_temporal,
             is_verified: false,
             verified_by: '',
             verified_at: '',
             observacion: '',
           };
-          console.log('[ShiftHistoryView] Encolando baja NO_LABEL:', noLabelDeletePayload);
-          sheetSyncService.addToQueue(noLabelDeletePayload);
+          if (resolvedSheetName) {
+            console.log('[ShiftHistoryView] Limpiando baja NO_LABEL en Sheet:', noLabelDeletePayload);
+            try {
+              const { error: fnErr } = await supabase.functions.invoke('write-verification', {
+                body: { records: [noLabelDeletePayload] },
+              });
+              if (fnErr) throw fnErr;
+            } catch (syncErr) {
+              sheetSyncService.addToQueue(noLabelDeletePayload);
+              setError('Registro eliminado en base de datos, pero falló la limpieza inmediata en Sheet (quedó en cola): ' + syncErr.message);
+            }
+          }
         }
         const { data: delData, error: delErr } = await supabase
           .from('rollos_sin_etiqueta')
@@ -555,7 +626,19 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
           .select('id');
         if (delErr) throw delErr;
         if (!delData || delData.length === 0) {
-          throw new Error('No se pudo eliminar el registro en rollos_sin_etiqueta (0 filas).');
+          const hasSheetData = Boolean(
+            item.raw?.row_number ||
+            item.raw?.sheet_name ||
+            item.sheet_name ||
+            item.calibre ||
+            item.tempCode ||
+            item.raw?.codigo_temporal
+          );
+          throw new Error(
+            hasSheetData
+              ? 'No se pudo eliminar el registro en rollos_sin_etiqueta (0 filas); se ejecutó la limpieza en el Sheet.'
+              : 'No se pudo eliminar el registro en rollos_sin_etiqueta (0 filas).'
+          );
         }
         setNoLabelRolls((prev) => prev.filter((r) => r.id !== item.id));
       } else {
@@ -608,20 +691,38 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
   };
 
   const [longPressItem, setLongPressItem] = useState(null);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState(null);
+  const [editModalItem, setEditModalItem] = useState(null);
+  const [editField1, setEditField1] = useState('');
+  const [editField2, setEditField2] = useState('');
+  const [editReason, setEditReason] = useState('Corrección de captura');
   const longPressTimerRef = useRef(null);
+  const pointerStartRef = useRef({ x: 0, y: 0 });
 
   const startLongPress = (item) => {
-    if (item.kind !== 'VERIFICATION') return;
     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     longPressTimerRef.current = setTimeout(() => {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try {
+          navigator.vibrate(50);
+        } catch {}
+      }
       setLongPressItem(item);
-    }, 3000);
+    }, 550);
   };
 
   const cancelLongPress = () => {
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
+    }
+  };
+
+  const handlePointerMove = (e) => {
+    const dx = e.clientX - pointerStartRef.current.x;
+    const dy = e.clientY - pointerStartRef.current.y;
+    if (Math.hypot(dx, dy) > 12) {
+      cancelLongPress();
     }
   };
 
@@ -948,11 +1049,27 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
               {filteredItems.map((item) => (
                 <div
                   key={item.uid}
-                  onPointerDown={() => startLongPress(item)}
-                  onPointerUp={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
-                  onPointerCancel={cancelLongPress}
-                  className="p-4 space-y-2 select-none"
+                  onTouchStart={(e) => {
+                    const touch = e.touches?.[0];
+                    if (touch) {
+                      pointerStartRef.current = { x: touch.clientX, y: touch.clientY };
+                    }
+                    startLongPress(item);
+                  }}
+                  onTouchMove={(e) => {
+                    const touch = e.touches?.[0];
+                    if (!touch) return;
+                    const dx = touch.clientX - pointerStartRef.current.x;
+                    const dy = touch.clientY - pointerStartRef.current.y;
+                    if (Math.hypot(dx, dy) > 12) {
+                      cancelLongPress();
+                    }
+                  }}
+                  onTouchEnd={cancelLongPress}
+                  onTouchCancel={cancelLongPress}
+                  onContextMenu={(e) => e.preventDefault()}
+                  style={{ WebkitTouchCallout: 'none' }}
+                  className="p-4 space-y-2 select-none touch-pan-y"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -1012,6 +1129,37 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
           </>
         )}
       </div>
+      {deleteConfirmItem && (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex justify-center items-center p-6 overflow-y-auto">
+          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 my-auto">
+            <div className="text-center space-y-2">
+              <h3 className="text-lg font-black text-white uppercase tracking-wide">
+                ¿Confirmar eliminación?
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                Se eliminará <strong>{deleteConfirmItem.title}</strong> y se liberará el registro en Supabase y Google Sheets.
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmItem(null)}
+                className="flex-1 py-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executeDeleteRecord}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase cursor-pointer"
+              >
+                Confirmar eliminación
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {longPressItem && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
@@ -1058,6 +1206,79 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
             >
               Cancelar
             </button>
+          </div>
+        </div>
+      )}
+      {editModalItem && (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-800 border border-slate-700 rounded-3xl p-5 space-y-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                Editar Registro
+              </p>
+              <p className="text-sm font-black text-white mt-0.5">
+                {editModalItem.kind === 'NO_LABEL' ? 'Rollo Sin Etiqueta' : `Lote ${editModalItem.lote ?? editModalItem.raw?.lote ?? 'S/N'}`}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {editModalItem.kind !== 'NO_LABEL' && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Colada
+                  </label>
+                  <input
+                    type="text"
+                    value={editField1}
+                    onChange={(e) => setEditField1(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  {editModalItem.kind === 'NO_LABEL' ? 'Peso Patio KG' : 'Peso KG'}
+                </label>
+                <input
+                  type="number"
+                  value={editField2}
+                  onChange={(e) => setEditField2(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {editModalItem.kind !== 'NO_LABEL' && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Motivo de la modificación
+                  </label>
+                  <input
+                    type="text"
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditModalItem(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold uppercase cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executeSaveEdit}
+                className="flex-1 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black uppercase cursor-pointer"
+              >
+                Guardar
+              </button>
+            </div>
           </div>
         </div>
       )}
