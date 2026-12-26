@@ -33,6 +33,7 @@ export default function LoginView() {
   // Estados para reseteo obligatorio de PIN
   const [showPinResetModal, setShowPinResetModal] = useState(false);
   const [pendingResetUser, setPendingResetUser] = useState(null);
+  const [resetEmail, setResetEmail] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinResetError, setPinResetError] = useState('');
@@ -338,6 +339,7 @@ export default function LoginView() {
       setPin('');
     } else if (result.requiresPinReset) {
       setPendingResetUser(result.user || matchedUser);
+      setResetEmail(String((result.user || matchedUser)?.correo || (result.user || matchedUser)?.email || '').trim());
       setShowPinResetModal(true);
       setPin('');
       setError('');
@@ -356,6 +358,7 @@ export default function LoginView() {
       const result = await forceSessionOverride(sessionConflictUser.id);
       if (result.requiresPinReset) {
         setPendingResetUser(result.user);
+        setResetEmail(String(result.user?.correo || result.user?.email || '').trim());
         setShowPinResetModal(true);
         setSessionConflictUser(null);
       } else if (!result.success) {
@@ -372,6 +375,11 @@ export default function LoginView() {
     if (e) e.preventDefault();
     setPinResetError('');
 
+    const trimmedEmail = resetEmail.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setPinResetError('Ingresa un correo electrónico válido.');
+      return;
+    }
     if (newPin.length !== 4 || isNaN(newPin)) {
       setPinResetError('El nuevo PIN debe tener exactamente 4 dígitos numéricos.');
       return;
@@ -397,7 +405,10 @@ export default function LoginView() {
           .from('usuarios_app')
           .update({
             pin: newPin.trim(),
-            requires_pin_reset: false
+            email: trimmedEmail,
+            pin_length: newPin.trim().length,
+            requires_pin_reset: false,
+            require_onboarding: false
           })
           .eq('id', pendingResetUser.id);
         updateError = error;
@@ -410,7 +421,8 @@ export default function LoginView() {
         const { error: fallbackErr } = await supabase
           .from('usuarios_app')
           .update({
-            pin: newPin.trim()
+            pin: newPin.trim(),
+            email: trimmedEmail
           })
           .eq('id', pendingResetUser.id);
         if (fallbackErr) throw fallbackErr;
@@ -731,6 +743,23 @@ export default function LoginView() {
             )}
 
             <form onSubmit={handleSaveNewPin} className="space-y-4">
+              <div>
+                <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">
+                  Correo electrónico (obligatorio)
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => {
+                    setResetEmail(e.target.value);
+                    setPinResetError('');
+                  }}
+                  placeholder="operario@empresa.com"
+                  className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-500 p-3 font-medium text-sm focus:border-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition"
+                />
+              </div>
+
               <div>
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">
                   Nuevo PIN (4 dígitos)

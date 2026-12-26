@@ -462,6 +462,16 @@ export default function MainDashboard() {
       }
     });
 
+    let rtMetricsTimer = null;
+    const scheduleMetricsRefresh = (withDiameters = false, withReconciled = false) => {
+      if (rtMetricsTimer) clearTimeout(rtMetricsTimer);
+      rtMetricsTimer = setTimeout(() => {
+        if (withDiameters) fetchActiveDiameters(false);
+        if (withReconciled) fetchReconciledCount();
+        fetchMetrics();
+      }, 250);
+    };
+
     // Suscribirse en tiempo real a Supabase para actualizar diámetros activos y cambios de configuración
     const channel = supabase
       .channel('dashboard_realtime_diams')
@@ -473,8 +483,7 @@ export default function MainDashboard() {
           table: 'registros_importacion',
         },
         () => {
-          fetchActiveDiameters(false);
-          fetchMetrics();
+          scheduleMetricsRefresh(true, false);
         }
       )
       .on(
@@ -525,16 +534,17 @@ export default function MainDashboard() {
           table: 'rollos_sin_etiqueta',
         },
         () => {
-          fetchReconciledCount();
+          scheduleMetricsRefresh(false, true);
         }
       )
       .subscribe();
 
     const onMetricsRefresh = () => {
-      fetchMetrics();
+      scheduleMetricsRefresh(false, true);
     };
     window.addEventListener('metrics-refresh', onMetricsRefresh);
     return () => {
+      if (rtMetricsTimer) clearTimeout(rtMetricsTimer);
       window.removeEventListener('metrics-refresh', onMetricsRefresh);
       unsubscribeSync();
       supabase.removeChannel(channel);

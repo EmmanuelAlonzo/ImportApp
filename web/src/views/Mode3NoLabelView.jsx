@@ -52,7 +52,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
         setRecentPending(data || []);
       }
     } catch (err) {
-      console.warn('ExcepciÃ³n al cargar rollos sin etiqueta:', err);
+      console.warn('Excepción al cargar rollos sin etiqueta:', err);
     } finally {
       setLoadingList(false);
     }
@@ -67,7 +67,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
     fetchRecentPending();
   }, [selectedDiam]);
 
-  // SuscripciÃ³n Realtime para actualizar la lista de pendientes automÃ¡ticamente
+  // Suscripción Realtime para actualizar la lista de pendientes automáticamente
   useEffect(() => {
     if (!selectedDiam) return;
 
@@ -91,7 +91,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
     };
   }, [selectedDiam]);
 
-  // AcciÃ³n Principal: GENERAR CÃ“DIGO TEMPORAL
+  // Acción Principal: GENERAR CÓDIGO TEMPORAL
   const handleGenerateCode = async (e) => {
   const handleEditPendingRoll = async (item) => {
     const currentPeso = item.peso_patio !== null && item.peso_patio !== undefined ? String(item.peso_patio) : '';
@@ -112,7 +112,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
   };
 
   const handleDeletePendingRoll = async (item) => {
-    if (!window.confirm(`Â¿Eliminar el registro ${item.codigo_temporal}?`)) return;
+    if (!window.confirm(`¿Eliminar el registro ${item.codigo_temporal}?`)) return;
     try {
       const { error: delErr } = await supabase
         .from('rollos_sin_etiqueta')
@@ -154,7 +154,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
 
       if (rpcError) {
         console.error('Error en RPC generar_codigo_temporal_bobina:', rpcError);
-        setError('Error al generar cÃ³digo temporal: ' + (rpcError.message || 'Error del servidor'));
+        setError('Error al generar código temporal: ' + (rpcError.message || 'Error del servidor'));
         return;
       }
 
@@ -162,11 +162,11 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
       let newRoll = Array.isArray(data) ? data[0] : data;
 
       if (!newRoll || !newRoll.codigo_temporal) {
-        setError('No se recibiÃ³ la confirmaciÃ³n del cÃ³digo desde el servidor.');
+        setError('No se recibió la confirmación del código desde el servidor.');
         return;
       }
 
-      // Guardar observaciÃ³n inmediatamente sobre el registro reciÃ©n creado cuando no sea null
+      // Guardar observación inmediatamente sobre el registro recién creado cuando no sea null
       if (cleanObs !== null && newRoll.id) {
         const { data: updatedRoll, error: obsError } = await supabase
           .from('rollos_sin_etiqueta')
@@ -176,7 +176,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
           .single();
 
         if (obsError) {
-          console.warn('Aviso guardando observaciÃ³n en rollos_sin_etiqueta:', obsError.message);
+          console.warn('Aviso guardando observación en rollos_sin_etiqueta:', obsError.message);
         } else if (updatedRoll) {
           newRoll = updatedRoll;
         }
@@ -203,12 +203,12 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
       setPesoPatio('');
       setObservacion(null);
 
-      // VibraciÃ³n hÃ¡ptica en dispositivos compatibles
+      // Vibración háptica en dispositivos compatibles
       if (navigator.vibrate) {
         try {
           navigator.vibrate([50, 50, 50]);
         } catch (vErr) {
-          // Ignorar si el navegador no permite vibraciÃ³n
+          // Ignorar si el navegador no permite vibración
         }
       }
 
@@ -219,8 +219,8 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
         onCreatedSuccess(newRoll);
       }
     } catch (err) {
-      console.error('ExcepciÃ³n al generar cÃ³digo temporal:', err);
-      setError('Error de conexiÃ³n o fallo interno al generar cÃ³digo.');
+      console.error('Excepción al generar código temporal:', err);
+      setError('Error de conexión o fallo interno al generar código.');
     } finally {
       setLoading(false);
     }
@@ -239,27 +239,27 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
 
   return (
     <div className="space-y-6">
-      {/* TARJETA DESTACADA: CÃ“DIGO GENERADO RECIENTEMENTE (ALTO IMPACTO PATIO) */}
+      {/* TARJETA DESTACADA: CÓDIGO GENERADO RECIENTEMENTE (ALTO IMPACTO PATIO) */}
       {lastGenerated ? (
         <div className="bg-gradient-to-b from-amber-950/60 to-slate-900 border-2 border-amber-500/80 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-amber-950/40 text-center space-y-6 animate-in fade-in zoom-in-95 duration-200">
           <div className="flex items-center justify-center space-x-2">
             <span className="w-3 h-3 rounded-full bg-amber-400 animate-ping"></span>
             <span className="text-xs font-black text-amber-400 uppercase tracking-widest">
-              CÃ“DIGO TEMPORAL ASIGNADO
+              CÓDIGO TEMPORAL ASIGNADO
             </span>
           </div>
 
-          {/* CÃ“DIGO GIGANTE */}
+          {/* CÓDIGO GIGANTE */}
           <div className="py-2">
             <span className="text-5xl sm:text-7xl font-black font-mono tracking-widest text-amber-300 drop-shadow-[0_0_25px_rgba(245,158,11,0.35)] block select-all">
               {lastGenerated.codigo_temporal}
             </span>
           </div>
 
-          {/* SUBTÃTULO OPERATIVO */}
+          {/* SUBTÍTULO OPERATIVO */}
           <div className="bg-amber-900/40 border border-amber-500/40 rounded-2xl py-3 px-4 max-w-lg mx-auto">
             <p className="text-xs sm:text-sm font-black text-amber-200 uppercase tracking-wide">
-              âœï¸ Marca el rollo fÃ­sico con este cÃ³digo usando tiza o marcador industrial
+              ⚠️ Marca el rollo físico con este código usando tiza o marcador industrial
             </p>
           </div>
 
@@ -270,7 +270,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
               <span className="text-sm font-black text-white">{lastGenerated.sheet_name}</span>
             </div>
             <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">Peso BÃ¡scula</span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block">Peso Báscula</span>
               <span className="text-sm font-black text-emerald-400">
                 {lastGenerated.peso_patio ? `${Number(lastGenerated.peso_patio).toLocaleString()} kg` : 'Sin pesar'}
               </span>
@@ -283,13 +283,13 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
             </div>
             {lastGenerated.observacion && (
               <div className="bg-amber-950/60 border border-amber-500/40 rounded-xl p-3 col-span-2 sm:col-span-3">
-                <span className="text-[10px] font-bold text-amber-400 uppercase block">ObservaciÃ³n</span>
+                <span className="text-[10px] font-bold text-amber-400 uppercase block">Observación</span>
                 <span className="text-sm font-black text-amber-200">{lastGenerated.observacion}</span>
               </div>
             )}
           </div>
 
-          {/* BOTÃ“N REGISTRAR SIGUIENTE ROLLO */}
+          {/* BOTÓN REGISTRAR SIGUIENTE ROLLO */}
           <div className="pt-2">
             <button
               type="button"
@@ -302,7 +302,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
           </div>
         </div>
       ) : (
-        /* FORMULARIO DE GENERACIÃ“N */
+        /* FORMULARIO DE GENERACIÓN */
         <form
           onSubmit={handleGenerateCode}
           className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5"
@@ -311,7 +311,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
             <div className="flex items-center space-x-2">
               <Tag className="w-5 h-5 text-amber-400" />
               <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
-                RecepciÃ³n de Rollos sin Etiqueta / Rezagos
+                Recepción de Rollos sin Etiqueta / Rezagos
               </h3>
             </div>
             <span className="text-[10px] text-slate-400 font-bold bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/60 self-start sm:self-auto">
@@ -322,7 +322,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="block text-[10px] font-black text-slate-400 tracking-wider uppercase">
-                Peso en BÃ¡scula / GrÃºa (Opcional - kg)
+                Peso en Báscula / Grúa (Opcional - kg)
               </label>
               <div className="relative">
                 <input
@@ -337,14 +337,14 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
                       setPesoPatio('');
                     }
                   }}
-                  placeholder="Ej. 1850.5 (dejar vacÃ­o si no se pesÃ³ aÃºn)"
+                  placeholder="Ej. 1850.5 (dejar vacío si no se pesó aún)"
                   className="w-full bg-slate-950 text-white rounded-xl border border-slate-700 hover:border-slate-600 p-3.5 pl-11 font-bold text-sm focus:border-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 transition"
                   disabled={loading}
                 />
                 <Scale className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
               </div>
               <p className="text-[11px] text-slate-500 font-medium">
-                Si cuentas con bÃ¡scula o celda de carga en grÃºa, registra el peso para facilitar la conciliaciÃ³n posterior.
+                Si cuentas con báscula o celda de carga en grúa, registra el peso para facilitar la conciliación posterior.
               </p>
             </div>
 
@@ -354,7 +354,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
               disabled={loading}
             />
 
-            {/* BOTÃ“N PRINCIPAL */}
+            {/* BOTÓN PRINCIPAL */}
             <button
               type="submit"
               disabled={loading || !selectedDiam}
@@ -368,7 +368,7 @@ export default function Mode3NoLabelView({ selectedDiam, user, onCreatedSuccess 
               ) : (
                 <>
                   <Sparkles className="w-5 h-5 text-slate-950" />
-                  <span>GENERAR CÃ“DIGO TEMPORAL</span>
+                  <span>GENERAR CÓDIGO TEMPORAL</span>
                 </>
               )}
             </button>

@@ -193,21 +193,30 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
       fetchShiftData();
     });
 
+    let rtShiftTimer = null;
+    const scheduleShiftRefresh = () => {
+      if (rtShiftTimer) clearTimeout(rtShiftTimer);
+      rtShiftTimer = setTimeout(() => {
+        fetchShiftData();
+      }, 250);
+    };
+
     const channel = supabase
       .channel(`shift_history_${user?.id || 'anon'}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'registros_importacion' },
-        () => fetchShiftData()
+        () => scheduleShiftRefresh()
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'rollos_sin_etiqueta' },
-        () => fetchShiftData()
+        () => scheduleShiftRefresh()
       )
       .subscribe();
 
     return () => {
+      if (rtShiftTimer) clearTimeout(rtShiftTimer);
       unsubSync();
       supabase.removeChannel(channel);
     };
@@ -641,6 +650,7 @@ export default function ShiftHistoryView({ user, sessionHistory = [], queueLengt
           );
         }
         setNoLabelRolls((prev) => prev.filter((r) => r.id !== item.id));
+        window.dispatchEvent(new CustomEvent('metrics-refresh'));
       } else {
         sheetSyncService.removeFromQueue({ id: item.id });
         const { data: delData, error: delErr } = await supabase

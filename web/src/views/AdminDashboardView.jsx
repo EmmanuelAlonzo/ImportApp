@@ -722,6 +722,66 @@ export default function AdminDashboardView() {
     setShiftEnd(shiftStart);
   };
 
+  const [mode18hActive, setMode18hActive] = useState(false);
+  const [mode18hModalOpen, setMode18hModalOpen] = useState(false);
+  const [mode18hStartShiftId, setMode18hStartShiftId] = useState('');
+  const [mode18hBackup, setMode18hBackup] = useState([]);
+
+  const handleToggleMode18h = async () => {
+    if (mode18hActive) {
+      try {
+        for (const b of mode18hBackup) {
+          await supabase
+            .from('turnos')
+            .update({ hora_inicio: b.hora_inicio, hora_fin: b.hora_fin })
+            .eq('id', b.id);
+        }
+        setMode18hActive(false);
+        setMode18hBackup([]);
+        if (typeof fetchShifts === 'function') await fetchShifts();
+      } catch (err) {
+        console.error('Error restaurando turnos base:', err);
+      }
+      return;
+    }
+
+    const nightShift =
+      shifts.find((s) => String(s.nombre || '').toLowerCase().includes('noct')) ||
+      shifts.find((s) => String(s.hora_inicio || '') >= '18:00') ||
+      shifts[0];
+    setMode18hStartShiftId(nightShift ? String(nightShift.id) : '');
+    setMode18hModalOpen(true);
+  };
+
+  const handleConfirmMode18h = async () => {
+    const startShift = shifts.find((s) => String(s.id) === String(mode18hStartShiftId));
+    if (!startShift) {
+      setMode18hModalOpen(false);
+      return;
+    }
+    const oppositeShift = shifts.find((s) => String(s.id) !== String(startShift.id)) || null;
+    const backup = [startShift, oppositeShift]
+      .filter(Boolean)
+      .map((s) => ({ id: s.id, hora_inicio: s.hora_inicio, hora_fin: s.hora_fin }));
+
+    const [hh, mm] = String(startShift.hora_inicio || '18:00').split(':').map(Number);
+    const newEnd = `${String((hh + 18) % 24).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')}`;
+
+    try {
+      await supabase
+        .from('turnos')
+        .update({ hora_fin: newEnd })
+        .eq('id', startShift.id);
+
+      setMode18hBackup(backup);
+      setMode18hActive(true);
+      setMode18hModalOpen(false);
+      if (typeof fetchShifts === 'function') await fetchShifts();
+    } catch (err) {
+      console.error('Error activando Modo 18h:', err);
+    }
+  };
+
   // Invertir hora_inicio <-> hora_fin de un turno ya creado en Supabase
   const handleInvertShiftHours = async (shift) => {
     const newStart = formatShortTime(shift.hora_fin);
@@ -1592,11 +1652,76 @@ export default function AdminDashboardView() {
 
               {/* Lista de Turnos Registrados */}
               <div className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden shadow-xl">
-                <div className="px-4 py-3 bg-slate-950/40 border-b border-slate-700 flex items-center justify-between">
+                <div className="px-4 py-3 bg-slate-950/40 border-b border-slate-700 flex items-center justify-between gap-2">
                   <span className="text-[10px] font-black text-slate-400 tracking-widest uppercase">
                     TURNOS REGISTRADOS ({shifts.length})
                   </span>
+                  <button
+                    type="button"
+                    onClick={handleToggleMode18h}
+                    disabled={shifts.length === 0}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black tracking-wider uppercase border transition cursor-pointer disabled:opacity-40 flex items-center gap-1 ${
+                      mode18hActive
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-slate-900 hover:bg-slate-700 text-amber-300 border-slate-600'
+                    }`}
+                  >
+                    <Clock className="w-3 h-3" />
+                    <span>{mode18hActive ? 'Modo 18h: ON' : 'Modo 18h'}</span>
+                  </button>
                 </div>
+                {mode18hModalOpen && (
+                  <div className="p-4 bg-slate-900/90 border-b border-amber-500/40 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-amber-300 uppercase tracking-wider">
+                        Configurar rotación Modo 18h
+                      </span>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        ¿Con qué turno comienzan las 18h?
+                      </label>
+                      <select
+                        value={mode18hStartShiftId}
+                        onChange={(e) => setMode18hStartShiftId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"
+                      >
+                        {shifts.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.nombre} ({s.hora_inicio} - {s.hora_fin})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {(() => {
+                      const relief = shifts.find((s) => String(s.id) !== String(mode18hStartShiftId));
+                      return relief ? (
+                        <p className="text-[11px] text-slate-300">
+                          Relevo (turno opuesto): <span className="font-bold text-white">{relief.nombre}</span> ({relief.hora_inicio} - {relief.hora_fin})
+                        </p>
+                      ) : null;
+                    })()}
+                    <p className="text-[11px] text-amber-200/90 bg-amber-950/50 border border-amber-500/30 rounded-xl p-2.5">
+                      Regla: sábado nocturno → domingo 12:00 cruce a nocturno → cierre lunes 06:00.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMode18hModalOpen(false)}
+                        className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold uppercase cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmMode18h}
+                        className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black uppercase cursor-pointer"
+                      >
+                        Activar 18h
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="divide-y divide-slate-700/50 max-h-80 overflow-y-auto">
                   {shifts.length === 0 ? (
                     <p className="p-6 text-center text-xs text-slate-500 font-bold uppercase">

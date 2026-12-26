@@ -47,7 +47,7 @@ function pkcs1ToPkcs8(pkcs1Bytes: Uint8Array): Uint8Array {
 // Sanitiza y decodifica robustamente el PEM de GOOGLE_PRIVATE_KEY a Uint8Array
 function cleanPrivateKey(rawKey: string): Uint8Array {
   if (!rawKey) {
-    throw new Error("GOOGLE_PRIVATE_KEY no estÃ¡ configurada.");
+    throw new Error("GOOGLE_PRIVATE_KEY no está configurada.");
   }
 
   let key = rawKey.trim();
@@ -167,7 +167,7 @@ async function getGoogleAccessToken(): Promise<string> {
   return tokenData.access_token;
 }
 
-// Descubrimiento autÃ³nomo global mediante Google Drive API v3
+// Descubrimiento autónomo global mediante Google Drive API v3
 async function discoverActiveSheet(accessToken: string): Promise<string> {
   const query = encodeURIComponent(
     "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
@@ -185,7 +185,7 @@ async function discoverActiveSheet(accessToken: string): Promise<string> {
     return data.files[0].id;
   }
   throw new Error(
-    "No se encontrÃ³ ningÃºn archivo de Google Sheets activo en la cuenta de servicio de Google Drive.",
+    "No se encontró ningún archivo de Google Sheets activo en la cuenta de servicio de Google Drive.",
   );
 }
 
@@ -207,7 +207,7 @@ serve(async (req: Request) => {
 
     let recordsToProcess: any[] = [];
 
-    // Caso 1: SincronizaciÃ³n masiva forzada de todos los verificados pendientes en DB
+    // Caso 1: Sincronización masiva forzada de todos los verificados pendientes en DB
     if (body.sync_all_pending === true) {
       const supabaseClient = createClient(
         Deno.env.get("SUPABASE_URL")!,
@@ -237,7 +237,7 @@ serve(async (req: Request) => {
         : [];
       recordsToProcess = [...dbList, ...extraRecords];
     } else if (Array.isArray(body.records)) {
-      // Caso 2: Lote explÃ­cito de registros (batch de 10)
+      // Caso 2: Lote explícito de registros (batch de 10)
       recordsToProcess = body.records;
     } else if (Array.isArray(body)) {
       recordsToProcess = body;
@@ -251,17 +251,17 @@ serve(async (req: Request) => {
         oldRecord.is_verified === record.is_verified
       ) {
         return new Response(
-          JSON.stringify({ message: "Ignorado: Sin cambio en verificaciÃ³n" }),
+          JSON.stringify({ message: "Ignorado: Sin cambio en verificación" }),
           {
             status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
+            headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
           },
         );
       }
       recordsToProcess = [record];
     }
 
-    // Filtrar registros con row_number (incluyendo desmarques explÃ­citos is_verified: false)
+    // Filtrar registros con row_number (incluyendo desmarques explícitos is_verified: false)
     const validRecords = recordsToProcess.filter(
       (r) =>
         r &&
@@ -272,7 +272,7 @@ serve(async (req: Request) => {
           r.is_verified === "false"),
     );
 
-    // Extraer registros de Modo 3 antes del guardiÃ¡n temprano
+    // Extraer registros de Modo 3 antes del guardián temprano
     const noLabelItems = [
       ...(Array.isArray(body.no_label_records) ? body.no_label_records : []),
       ...recordsToProcess.filter(
@@ -292,7 +292,7 @@ serve(async (req: Request) => {
         }),
         {
           status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
         },
       );
     }
@@ -325,7 +325,7 @@ serve(async (req: Request) => {
       }
     }
 
-    // 2. Si sigue sin existir, descubrir dinÃ¡micamente vÃ­a Drive API (Ãºltimo modificado)
+    // 2. Si sigue sin existir, descubrir dinámicamente vía Drive API (último modificado)
     if (!spreadsheet_id) {
       spreadsheet_id = await discoverActiveSheet(accessToken);
     }
@@ -336,7 +336,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // 3. Consultar pestaÃ±as reales del libro en Google Sheets
+    // 3. Consultar pestañas reales del libro en Google Sheets
     const metaRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheet_id}?fields=sheets.properties.title`,
       { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -368,7 +368,7 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           message:
-            "Ninguna pestaÃ±a de los registros existe en el libro activo.",
+            "Ninguna pestaña de los registros existe en el libro activo.",
           spreadsheet_id,
           count: 0,
           synced_ids: [],
@@ -377,7 +377,7 @@ serve(async (req: Request) => {
         }),
         {
           status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
         },
       );
     }
@@ -417,7 +417,7 @@ serve(async (req: Request) => {
       };
       if (!layout) {
         throw new Error(
-          `No se detectÃ³ fila de encabezados vÃ¡lida en '${sheetName}' (rango A1:O35).`,
+          `No se detectó fila de encabezados válida en '${sheetName}' (rango A1:O35).`,
         );
       }
 
@@ -575,7 +575,7 @@ serve(async (req: Request) => {
       syncedCount++;
     }
 
-    // 5b. Procesar registros de Modo 3 (rollos_sin_etiqueta) en bloque lateral dinÃ¡mico
+    // 5b. Procesar registros de Modo 3 (rollos_sin_etiqueta) en bloque lateral dinámico
     let sideTableUpdated = 0;
     const noLabelDebug: Array<{
       mode: string | null;
@@ -987,7 +987,7 @@ serve(async (req: Request) => {
             method: "POST",
             headers: {
               Authorization: `Bearer ${accessToken}`,
-              "Content-Type": "application/json",
+              "Content-Type": "application/json; charset=utf-8",
             },
             body: JSON.stringify({
               valueInputOption: "USER_ENTERED",
@@ -1018,7 +1018,7 @@ serve(async (req: Request) => {
     if (updateRanges.length === 0 && sideTableUpdated === 0) {
       return new Response(
         JSON.stringify({
-          message: "No se generaron rangos de actualizaciÃ³n vÃ¡lidos.",
+          message: "No se generaron rangos de actualización válidos.",
           spreadsheet_id,
           count: 0,
           noLabelMatched: noLabelItems.length,
@@ -1030,7 +1030,7 @@ serve(async (req: Request) => {
         }),
         {
           status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
         },
       );
     }
@@ -1048,7 +1048,7 @@ serve(async (req: Request) => {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
+          "Content-Type": "application/json; charset=utf-8",
         },
         body: JSON.stringify({
           valueInputOption: "USER_ENTERED",
@@ -1089,7 +1089,7 @@ serve(async (req: Request) => {
 
     return new Response(
       JSON.stringify({
-        message: `SincronizaciÃ³n con Google Sheets exitosa. ${verifiedCount} verificados, ${uncheckedCount} desmarques.`,
+        message: `Sincronización con Google Sheets exitosa. ${verifiedCount} verificados, ${uncheckedCount} desmarques.`,
         spreadsheet_id,
         count: verifiedCount,
         verified_count: verifiedCount,
@@ -1104,14 +1104,14 @@ serve(async (req: Request) => {
       }),
       {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
       },
     );
   } catch (err: any) {
     console.error("Error fatal en write-verification:", err.message);
     return new Response(JSON.stringify({ error: err.message }), {
       status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
     });
   }
 });
